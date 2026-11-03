@@ -26,6 +26,14 @@ if not app.secret_key:
 app.jinja_env.globals.update(VIOLATION_TYPES=VIOLATION_TYPES, STATUS_TEXT=STATUS_TEXT, LABELS=db.LABELS)
 
 
+@app.context_processor
+def static_version():
+    """CSS 網址帶上修改時間, 改了樣式瀏覽器才不會用舊的快取"""
+    import os
+    path = os.path.join(app.static_folder, "style.css")
+    return {"css_version": int(os.path.getmtime(path)) if os.path.exists(path) else 0}
+
+
 @app.template_filter("fmt")
 def fmt(v, digits=3):
     if v is None:

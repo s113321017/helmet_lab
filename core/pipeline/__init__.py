@@ -26,3 +26,4 @@ from .params import DEFAULT_PARAMS, PARAM_SPECS, normalize_params
 from .violations import VIOLATION_TYPES
 from .plate_format import plate_status
 from .processor import process_video
+from .calibration import read_calibration_file

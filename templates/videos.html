@@ -186,9 +186,16 @@ document.getElementById('gt-capture').addEventListener('click', async () => {
 
 async function loadList() {
   const name = current;
-  const res = await fetch('/api/gt-imgs?video=' + encodeURIComponent(name));
-  if (name !== current) return;   // 載入期間換了影片
-  items = await res.json();
+  try {
+    const res = await fetch('/api/gt-imgs?video=' + encodeURIComponent(name));
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    if (name !== current) return;   // 載入期間換了影片
+    items = data;
+  } catch (err) {
+    if (name === current) msg('載入已標註畫面失敗, 請重新整理');
+    return;
+  }
   document.getElementById('gt-count').textContent = items.length;
   document.querySelectorAll('button.gt-open').forEach(b => {
     if (b.dataset.video === name) b.querySelector('.gt-n').textContent = items.length;
@@ -207,7 +214,10 @@ async function loadList() {
     goBtn.onclick = () => { video.pause(); box = null; video.currentTime = frameTime(i.frame_idx); };
     delBtn.onclick = async () => {
       if (!confirm('刪除這張標註畫面? (實驗的比對結果也會一起刪除)')) return;
-      await fetch(`/api/gt-imgs/${i.iid}/delete`, {method: 'POST'});
+      try {
+        const res = await fetch(`/api/gt-imgs/${i.iid}/delete`, {method: 'POST'});
+        if (!res.ok) { msg('刪除失敗'); return; }
+      } catch (err) { msg('刪除失敗, 伺服器沒有回應'); return; }
       loadList();
     };
     list.appendChild(div);

@@ -16,7 +16,8 @@ import os
 import csv
 import glob
 
-from core.pipeline import BASE_DIR, DEFAULT_PARAMS, process_video, plate_status
+from core.config import CONFIG_DIR
+from core.pipeline import BASE_DIR, DEFAULT_PARAMS, process_video, plate_status, read_calibration_file
 
 
 # ===== 設定區 (沒寫的參數用 core/pipeline.py 的 DEFAULT_PARAMS; 模型路徑在 .env 設定) =====
@@ -30,6 +31,7 @@ PARAMS = {
 INPUT_DIR = os.path.join(BASE_DIR, "test_videos")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output_results")
 CSV_PATH = os.path.join(OUTPUT_DIR, "violations.csv")
+HOMOGRAPHY_PATH = os.path.join(CONFIG_DIR, "homography_matrix.json")   # 測速用的相機標定
 
 
 def main():
@@ -40,10 +42,11 @@ def main():
         print(f"⚠️ 在 '{INPUT_DIR}' 找不到影片")
         return
 
+    calib = read_calibration_file(HOMOGRAPHY_PATH)
     all_records = []
     for video_path in videos:
         print(f"\n處理中: {os.path.basename(video_path)} (機車禁行: {PARAMS['motorcycle_restricted']})")
-        summary = process_video(video_path, PARAMS, OUTPUT_DIR)
+        summary = process_video(video_path, PARAMS, OUTPUT_DIR, calib=calib)
         all_records.extend(summary["records"])
         print(f"  [計時] 共 {summary['processed_frames']} 幀,平均每幀 {summary['avg_ms_per_frame']} ms")
 

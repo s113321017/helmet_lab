@@ -4,25 +4,54 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}違規偵測實驗平台{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=css_version) }}">
+  <script>
+  // 畫面出來前就套用側邊欄收合狀態, 避免閃一下
+  (() => {
+    let saved = null;
+    try { saved = localStorage.getItem('sidebarCollapsed'); } catch (err) { /* 讀不到就用預設 */ }
+    if (saved === '1' || (saved === null && window.innerWidth < 900)) document.documentElement.classList.add('sidebar-collapsed');
+  })();
+  </script>
 </head>
 <body>
 <header class="topbar">
+  <button type="button" class="sidebar-toggle" onclick="toggleSidebar()" title="顯示 / 隱藏側邊欄 (Esc)" aria-label="顯示 / 隱藏側邊欄">☰</button>
   <a class="brand" href="{{ url_for('index') }}">違規偵測實驗平台</a>
-  <nav>
-    <a href="{{ url_for('index') }}">實驗</a>
-    <a href="{{ url_for('videos_page') }}">影片與真值</a>
-    <a href="{{ url_for('compare') }}">比較</a>
-    <a href="{{ url_for('calibration_page') }}">相機標定</a>
-  </nav>
 </header>
+<div class="layout">
+<aside class="sidebar">
+  <nav>
+    {% set nav = [
+      ('index', '建立實驗'),
+      ('experiments_page', '實驗紀錄'),
+      ('videos_page', '影片與真值'),
+      ('compare', '比較'),
+      ('calibration_page', '相機標定'),
+    ] %}
+    {% for endpoint, text in nav %}
+    <a href="{{ url_for(endpoint) }}"
+       class="{{ 'active' if request.endpoint == endpoint or (endpoint == 'experiments_page' and request.endpoint == 'experiment_detail') }}">{{ text }}</a>
+    {% endfor %}
+  </nav>
+</aside>
 <main>
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
+</div>
 <script>
+// 側邊欄: 按左上角按鈕或 Esc 切換, 收合狀態記在瀏覽器 (窄螢幕預設收起來)
+function toggleSidebar() {
+  const collapsed = document.documentElement.classList.toggle('sidebar-collapsed');
+  try { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); } catch (err) { /* 存不到就算了 */ }
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented) toggleSidebar();
+});
+
 // 影片預覽: 滑鼠停在影片上 1 秒自動播放 (靜音), 移開就停止並回到開頭
 document.querySelectorAll('video.hover-preview').forEach(v => {
   let timer;

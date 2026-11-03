@@ -1,83 +1,55 @@
 """
 相機標定 (Homography): 在參考圖上點標定點算矩陣, 再點兩點測距離檢查準確度
-每次標定存成新檔 data/homography/H_<時間>.json + 參考圖 .jpg, 不會覆蓋舊的結果
+每次標定存成資料庫 calib 表的新一筆 (名稱沒填用 H_<時間>), 參考圖存在 data/homography/<名稱>.jpg, 不會覆蓋舊的結果
 """
 
 import os
 import re
-import glob
 import base64
 from datetime import datetime
 
 import cv2
 import numpy as np
+import psycopg
 from flask import render_template, request, jsonify, abort, send_from_directory, Response
 
 from core import db
-from core.config import CONFIG_DIR
-from core.pipeline import DEFAULT_PARAMS
 
 from . import app
-from .common import list_videos, video_path, read_frame, read_json, write_json
-from .settings import load_file_settings, save_file_setting
+from .common import list_videos, video_path, read_frame, remove_file
+from .settings import default_calib_name, save_default_calib
 
-HOMO_DIR = os.path.join(db.DATA_DIR, "homography")
-LEGACY_HOMOGRAPHY = os.path.join(CONFIG_DIR, "homography_matrix.json")
-_CALIB_NAME = re.compile(r"^H_[0-9A-Za-z_-]+$")
-
-
-def _calib_path(name, ext=".json"):
-    if not _CALIB_NAME.match(name or ""):
-        abort(404)
-    return os.path.join(HOMO_DIR, name + ext)
-
-
-def _existing_calib_path(name, ext=".json"):
-    path = _calib_path(name, ext)
-    if not os.path.isfile(path):
-        abort(404)
-    return path
+_CALIB_NAME = re.compile(r"^[\w-]{1,80}$")   # 中英文、數字、_、- (參考圖用名稱當檔名, 擋掉 ../ 之類的路徑)
 
 
 def load_calibration(name):
-    data = read_json(_existing_calib_path(name))
-    if data is None:
+    calib = db.get_calibration(name)
+    if calib is None:
         abort(404)
-    return data
+    return calib
 
 
-def list_calibrations():
-    """所有標定結果, 新的在前; 舊版 homography_matrix.json 放最後"""
-    items = []
-    for path in sorted(glob.glob(os.path.join(HOMO_DIR, "H_*.json")), reverse=True):
-        d = read_json(path)
-        if d is None:
-            continue
-        items.append({"name": os.path.splitext(os.path.basename(path))[0], "path": path,
-                      "created_at": d.get("created_at"), "source": d.get("source"), "note": d.get("note"),
-                      "points": len(d.get("image_points", [])), "tests": d.get("tests", []),
-                      "rms_m": d.get("rms_m"), "has_image": bool(d.get("image"))})
-    if os.path.isfile(LEGACY_HOMOGRAPHY):
-        items.append({"name": None, "path": LEGACY_HOMOGRAPHY, "created_at": None,
-                      "source": "calibrate_camera.py (舊版)", "note": None, "points": None, "tests": [],
-                      "rms_m": None, "has_image": False})
-    return items
+def current_calib_name():
+    """建立實驗預設的標定; 設定的那筆被刪掉 (或從沒設過) 就用最新的一筆"""
+    name = default_calib_name()
+    if name and db.calibration_exists(name):
+        return name
+    calibs = db.list_calibrations()
+    return calibs[0]["name"] if calibs else ""
 
 
 def _unique_calib_name():
     base = "H_" + datetime.now().strftime("%Y%m%d-%H%M%S")
     name, n = base, 2
-    while os.path.exists(_calib_path(name)):
+    while db.calibration_exists(name):
         name, n = f"{base}_{n}", n + 1
     return name
 
 
 @app.route("/calibration")
 def calibration_page():
-    current = load_file_settings().get("homography_path", DEFAULT_PARAMS["homography_path"])
-    return render_template("calibration.html", videos=list_videos(), calibrations=list_calibrations(),
-                           current=os.path.normcase(os.path.abspath(current)),
-                           open_name=request.args.get("open", ""))
+    return render_template("calibration.html", videos=list_videos(), calibrations=db.list_calibrations(),
+                           current=current_calib_name(), open_name=request.args.get("open", ""))
 
 
 @app.route("/calibration/frame")
@@ -90,16 +62,17 @@ def calibration_frame():
     return Response(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes(), mimetype="image/jpeg")
 
 
-@app.route("/calibration/file/<name>.<ext>")
-def calibration_file(name, ext):
-    if ext not in ("json", "jpg"):
+@app.route("/calibration/image/<name>")
+def calibration_image(name):
+    image = load_calibration(name).get("image")
+    if not image:
         abort(404)
-    return send_from_directory(HOMO_DIR, os.path.basename(_existing_calib_path(name, "." + ext)))
+    return send_from_directory(db.CALIB_DIR, image)
 
 
 @app.route("/api/calibration/<name>")
 def calibration_get(name):
-    return jsonify({"name": name, **load_calibration(name)})
+    return jsonify(load_calibration(name))
 
 
 def _decode_image(data_url):
@@ -112,7 +85,7 @@ def _decode_image(data_url):
 
 @app.route("/api/calibration", methods=["POST"])
 def calibration_create():
-    """算 homography 矩陣並存成新檔 (不覆蓋)"""
+    """算 homography 矩陣並存成新的一筆 (不覆蓋)"""
     data = request.get_json(force=True)
     try:
         img_pts = np.array(data["image_points"], dtype=np.float64)
@@ -125,16 +98,23 @@ def calibration_create():
     if matrix is None:
         return jsonify({"error": "算不出矩陣, 請確認 4 個點不在同一條直線上"}), 400
 
+    name = str(data.get("name") or "").strip()
+    if not name:
+        name = _unique_calib_name()
+    elif not _CALIB_NAME.match(name):
+        return jsonify({"error": "名稱只能用中英文、數字、_、-,最多 80 字"}), 400
+    elif db.calibration_exists(name):
+        return jsonify({"error": f"「{name}」已經存在,請換一個名稱"}), 400
+
     back = cv2.perspectiveTransform(img_pts.reshape(-1, 1, 2), matrix).reshape(-1, 2)
     errors = np.linalg.norm(back - world_pts, axis=1)
-    os.makedirs(HOMO_DIR, exist_ok=True)
-    name = _unique_calib_name()
 
     image_file = None
     frame = _decode_image(data.get("image"))
     if frame is not None:
+        os.makedirs(db.CALIB_DIR, exist_ok=True)
         image_file = name + ".jpg"
-        cv2.imwrite(os.path.join(HOMO_DIR, image_file), frame)
+        cv2.imwrite(os.path.join(db.CALIB_DIR, image_file), frame)
 
     record = {
         "matrix": matrix.tolist(),
@@ -146,14 +126,16 @@ def calibration_create():
         "source": str(data.get("source") or ""), "note": str(data.get("note") or ""),
         "created_at": db.now(), "tests": [],
     }
-    write_json(_calib_path(name), record, exclusive=True)
-    return jsonify({"name": name, "path": _calib_path(name), **record})
+    try:
+        db.add_calibration(name, record)
+    except psycopg.errors.UniqueViolation:   # 同時有兩個請求用同一個名稱存
+        return jsonify({"error": f"「{name}」已經存在,請換一個名稱"}), 400
+    return jsonify(load_calibration(name))
 
 
 @app.route("/api/calibration/<name>/tests", methods=["POST"])
 def calibration_add_test(name):
     """把一筆兩點距離測試附加到標定紀錄 (只新增, 不改原本的矩陣和舊測試)"""
-    record = load_calibration(name)
     data = request.get_json(force=True)
     try:
         p1, p2 = [[float(v) for v in p] for p in (data["p1"], data["p2"])]
@@ -165,15 +147,32 @@ def calibration_add_test(name):
             "error_m": round(dist - actual, 3) if actual is not None else None,
             "error_pct": round((dist - actual) / actual * 100, 2) if actual else None,
             "note": str(data.get("note") or ""), "created_at": db.now()}
-    record.setdefault("tests", []).append(test)
-    write_json(_calib_path(name), record)
-    return jsonify({"tests": record["tests"]})
+    tests = db.add_calibration_test(name, test)
+    if tests is None:
+        abort(404)
+    return jsonify({"tests": tests})
+
+
+@app.route("/api/calibration/<name>", methods=["DELETE"])
+def calibration_delete(name):
+    """刪除標定紀錄 (含參考圖); 還有實驗用它測速就不給刪 (run.calid 外鍵也會擋)
+    刪掉的是預設標定時, 建立實驗會改用最新的一筆"""
+    calib = load_calibration(name)
+    users = db.calibration_users(name)
+    if users:
+        listed = "、".join(f"#{e['id']} {e['name']}" for e in users[:10]) + (" …" if len(users) > 10 else "")
+        return jsonify({"error": f"還有 {len(users)} 個實驗用這個標定測速:\n{listed}\n請先刪除這些實驗。"}), 409
+    db.delete_calibration(name)
+    if calib.get("image"):
+        remove_file(os.path.join(db.CALIB_DIR, calib["image"]))
+    return jsonify({"deleted": name})
 
 
 @app.route("/api/calibration/default", methods=["POST"])
 def calibration_set_default():
-    """設成建立實驗時預設的標定矩陣"""
-    path = request.form.get("path", "")
-    if os.path.normcase(os.path.abspath(path)) not in {os.path.normcase(c["path"]) for c in list_calibrations()}:
+    """設成建立實驗時預設的相機標定"""
+    name = request.form.get("name", "")
+    if not db.calibration_exists(name):
         abort(400)
-    return jsonify({"saved": save_file_setting("homography_path", path)})
+    save_default_calib(name)
+    return jsonify({"saved": True})

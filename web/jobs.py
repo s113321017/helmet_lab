@@ -48,6 +48,7 @@ def run_experiment(exp_id):
                 should_stop=lambda: exp_id in _stop_requests,
                 log=log,
                 gt_imgs=db.list_imgs(exp["video"]),
+                calib=db.get_calibration(calid=exp["calid"]) if exp["calid"] else None,
             )
             db.add_tracks(exp_id, summary["tracks"])
             for r in summary["gt_results"]:

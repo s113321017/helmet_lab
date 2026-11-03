@@ -1,5 +1,5 @@
 """
-檔案路徑設定 (模型、標定矩陣): 改了就存檔, 重新整理頁面或刪除實驗後不會跳回預設; 本機選檔視窗
+檔案路徑設定 (模型) 和預設相機標定: 改了就存檔, 重新整理頁面或刪除實驗後不會跳回預設; 本機選檔視窗
 """
 
 import os
@@ -16,9 +16,9 @@ from . import app
 from .common import read_json, write_json
 
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "model_settings.json")
-FILE_KEYS = {"helmet_model_path": ".pt", "plate_model_path": ".pt", "homography_path": ".json"}
+FILE_KEYS = {"helmet_model_path": ".pt", "plate_model_path": ".pt"}
 MULTI_KEYS = {"helmet_model_path"}   # 可以選多個, 每個各建一個實驗 (同一批次比較)
-FILE_TYPES = {".pt": ("選擇模型檔 (.pt)", "PyTorch 模型 (*.pt)"), ".json": ("選擇標定矩陣檔 (.json)", "標定矩陣 (*.json)")}
+FILE_TYPES = {".pt": ("選擇模型檔 (.pt)", "PyTorch 模型 (*.pt)")}
 
 
 def valid_file(key, path):
@@ -34,8 +34,22 @@ def save_file_setting(key, path):
     """只存副檔名正確、而且存在的檔案"""
     if not valid_file(key, path):
         return False
-    write_json(SETTINGS_PATH, {**load_file_settings(), key: path})
+    write_json(SETTINGS_PATH, {**read_json(SETTINGS_PATH, {}), key: path})
     return True
+
+
+def default_calib_name():
+    """建立實驗時預設的相機標定名稱 (不一定還存在, 呼叫的地方要檢查);
+    舊版存的是標定檔路徑 homography_path, 檔名就是搬進資料庫後的標定名稱"""
+    settings = read_json(SETTINGS_PATH, {})
+    if "default_calib" in settings:
+        return settings["default_calib"]
+    legacy = settings.get("homography_path")
+    return os.path.splitext(os.path.basename(legacy))[0] if legacy else ""
+
+
+def save_default_calib(name):
+    write_json(SETTINGS_PATH, {**read_json(SETTINGS_PATH, {}), "default_calib": name})
 
 
 def model_choices():

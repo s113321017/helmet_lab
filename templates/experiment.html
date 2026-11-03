@@ -204,11 +204,18 @@
 <script>
 const norm = s => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+// 回傳有沒有存成功; 失敗時呼叫的地方不要更新畫面, 不然看起來像存好了
 async function save(vid, data) {
-  const res = await fetch(`/api/violations/${vid}`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
-  if (!res.ok) return alert('儲存失敗');
+  try {
+    const res = await fetch(`/api/violations/${vid}`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+    if (!res.ok) { alert('儲存失敗'); return false; }
+  } catch (err) {
+    alert('儲存失敗, 伺服器沒有回應');
+    return false;
+  }
   refreshSections(['live-metrics']);   // 標註一改, 上面的 Precision / Recall / 車牌準確率馬上重算
+  return true;
 }
 
 function markPlate(row) {
@@ -224,7 +231,7 @@ function bindRow(row) {
 
   row.querySelectorAll('.label-btns button').forEach(btn => btn.addEventListener('click', async () => {
     const label = btn.classList.contains('on') ? '' : btn.dataset.label;   // 再按一次取消
-    await save(vid, {label});
+    if (!await save(vid, {label})) return;
     row.querySelectorAll('.label-btns button').forEach(b => b.classList.toggle('on', b.dataset.label === label));
     row.className = label ? `lab-${label}` : '';
     row.dataset.label = label || 'none';
@@ -233,14 +240,12 @@ function bindRow(row) {
   const gtInput = row.querySelector('.gt-input');
   gtInput.addEventListener('change', async () => {
     gtInput.value = gtInput.value.trim().toUpperCase();
-    await save(vid, {plate_gt: gtInput.value});
-    markPlate(row);
+    if (await save(vid, {plate_gt: gtInput.value})) markPlate(row);
   });
   row.querySelector('.gt-same').addEventListener('click', async () => {
     if (!row.dataset.fixed) return;
     gtInput.value = row.dataset.fixed;
-    await save(vid, {plate_gt: gtInput.value});
-    markPlate(row);
+    if (await save(vid, {plate_gt: gtInput.value})) markPlate(row);
   });
 
   const noteInput = row.querySelector('.note-input');

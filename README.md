@@ -59,8 +59,8 @@ helmet/
 | `runs/` | YOLO 訓練結果與權重（`runs/detect/train_v2/weights/best.pt`） |
 | `weights/` | 其他權重，例如車牌偵測模型 `license_plate_detector.pt` |
 | `test_videos/` | 要測試的影片 |
-| `data/` | 實驗輸出（截圖、影片）、相機標定結果 |
-| `configs/homography_matrix.json` | 預設相機標定矩陣（每台相機不同，請在網頁「相機標定」頁重新產生） |
+| `data/` | 實驗輸出（截圖、影片）、相機標定參考圖（標定資料存在資料庫 `calib` 表） |
+| `configs/homography_matrix.json` | 命令列版 `main.py` 測速用的相機標定矩陣（網頁實驗改用「相機標定」頁存在資料庫的標定） |
 | `AI city Challenge.v1i.yolov8/` | 訓練用資料集（Roboflow 匯出，YOLOv8 格式） |
 
 ## 安裝
@@ -79,10 +79,16 @@ pip install -r requirements.txt
 
 ### 2. PostgreSQL
 
-安裝 PostgreSQL 後，建立資料庫：
+安裝 PostgreSQL 後，替 helmet 建一個專用的資料目錄（port 5433），避免跟其他專案共用同一台伺服器：
 
-```sql
-CREATE DATABASE helmet_lab;
+```bat
+"%PGBIN%\initdb.exe" -D C:\path\to\pgdata\helmet -U postgres -W -A scram-sha-256 -E UTF8
+rem 在 C:\path\to\pgdata\helmet\postgresql.conf 最後加上:
+rem   port = 5433
+rem   listen_addresses = 'localhost'
+mkdir C:\path\to\pgdata\helmet\log
+"%PGBIN%\pg_ctl.exe" -D C:\path\to\pgdata\helmet -l C:\path\to\pgdata\helmet\log\startup.log start
+"%PGBIN%\createdb.exe" -p 5433 -U postgres helmet_lab
 ```
 
 資料表會在第一次啟動 `app.py` 時自動建立。

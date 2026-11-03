@@ -1,5 +1,5 @@
 """
-實驗: 建立 (含參數掃描)、檢視、停止、重跑、刪除, 違規紀錄的人工標註
+實驗: 建立 (含參數掃描)、實驗紀錄列表、檢視、停止、重跑、刪除, 違規紀錄的人工標註
 """
 
 import os
@@ -15,9 +15,10 @@ from core.pipeline import DEFAULT_PARAMS, PARAM_SPECS, normalize_params, plate_s
 from . import app, jobs
 from .common import STATUS_TEXT, list_videos, get_experiment_or_404, selected_ids
 from .settings import FILE_KEYS, MULTI_KEYS, load_file_settings, save_file_setting, model_choices
-from .calibration import list_calibrations
+from .calibration import current_calib_name
 
 MAX_EXPERIMENTS_PER_SUBMIT = 100
+MAX_NAME_LEN = 100
 
 
 def parse_param_form(form):
@@ -29,6 +30,12 @@ def parse_param_form(form):
     for key, label, typ, _group, _help in PARAM_SPECS:
         if typ == "bool":
             fixed[key] = key in form
+            continue
+        if typ == "calib":
+            # 測速沒開就用不到相機標定, 不檢查也不存
+            fixed[key] = form.get(key, "").strip() if "speed_enabled" in form else ""
+            if "speed_enabled" in form and not db.calibration_exists(fixed[key]):
+                raise ValueError("啟用測速需要選一個相機標定 (到「相機標定」頁建立)")
             continue
         raws = [s.strip() for s in (form.getlist(key) if key in MULTI_KEYS else [form.get(key, "")])]
         raws = list(dict.fromkeys(r for r in raws if r))   # 去掉空白和重複的
@@ -44,8 +51,7 @@ def parse_param_form(form):
         else:
             values = raws
             ext = FILE_KEYS.get(key)
-            # 測速沒開就用不到標定矩陣, 不檢查
-            if ext and not (key == "homography_path" and "speed_enabled" not in form):
+            if ext:
                 for r in raws:
                     if not r.lower().endswith(ext):
                         raise ValueError(f"「{label}」只能選 {ext} 檔: {r}")
@@ -70,17 +76,21 @@ def sweep_label(key, value):
 
 @app.route("/")
 def index():
-    prefill = {**DEFAULT_PARAMS, **load_file_settings()}
+    prefill = {**DEFAULT_PARAMS, **load_file_settings(), "calib": current_calib_name()}
     prefill_videos = []
     src = request.args.get("from", type=int)
     if src and (src_exp := db.get_experiment(src)):
-        prefill.update(src_exp["params"])
+        prefill.update({k: v for k, v in src_exp["params"].items() if not (k == "calib" and not v)})
         prefill_videos = [src_exp["video"]]
     return render_template(
-        "index.html", experiments=db.list_experiments(), counts=db.violation_counts(),
-        videos=list_videos(), specs=PARAM_SPECS, prefill=prefill, prefill_videos=prefill_videos,
-        model_choices=model_choices(), homography_choices=[c["path"] for c in list_calibrations()],
+        "index.html", videos=list_videos(), specs=PARAM_SPECS, prefill=prefill, prefill_videos=prefill_videos,
+        model_choices=model_choices(), calibrations=db.list_calibrations(),
         file_keys=FILE_KEYS, multi_keys=MULTI_KEYS)
+
+
+@app.route("/experiments")
+def experiments_page():
+    return render_template("experiments.html", experiments=db.list_experiments(), counts=db.violation_counts())
 
 
 def _back_with_error(msg):
@@ -108,7 +118,10 @@ def create_experiments():
     if total > MAX_EXPERIMENTS_PER_SUBMIT:
         return _back_with_error(f"一次會建立 {total} 個實驗,超過上限 {MAX_EXPERIMENTS_PER_SUBMIT},請減少掃描值")
 
-    base_name = request.form.get("name", "").strip() or datetime.now().strftime("實驗 %m/%d %H:%M")
+    base_name = request.form.get("name", "").strip()
+    if len(base_name) > MAX_NAME_LEN:
+        return _back_with_error(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
+    base_name = base_name or datetime.now().strftime("實驗 %m/%d %H:%M")
     # 有填批次名稱就用 (只建一個實驗也歸進去, 可以補跑到舊批次); 沒填而且建多個實驗才自動用日期時間
     batch = request.form.get("batch", "").strip() or (datetime.now().strftime("%Y-%m-%d %H:%M") if total > 1 else None)
     for video in videos:
@@ -119,7 +132,7 @@ def create_experiments():
                 name += " [" + ", ".join(f"{k}={sweep_label(k, v)}" for k, v in zip(sweep_keys, combo)) + "]"
             jobs.enqueue(db.create_experiment(name, video, params, batch))
     flash(f"已建立 {total} 個實驗,排入背景執行", "ok")
-    return redirect(url_for("index"))
+    return redirect(url_for("experiments_page"))
 
 
 @app.route("/experiments/<int:exp_id>")
@@ -148,7 +161,7 @@ def stop_experiment(exp_id):
         db.update_experiment(exp_id, status="stopped", finished_at=db.now())
     elif exp and exp["status"] == "running":
         jobs.request_stop(exp_id)
-    return redirect(request.referrer or url_for("index"))
+    return redirect(request.referrer or url_for("experiments_page"))
 
 
 @app.route("/experiments/<int:exp_id>/rerun", methods=["POST"])
@@ -157,7 +170,7 @@ def rerun_experiment(exp_id):
     new_id = db.create_experiment(exp["name"] + " (重跑)", exp["video"], exp["params"], exp["batch"])
     jobs.enqueue(new_id)
     flash(f"已重新排入實驗 #{new_id}", "ok")
-    return redirect(url_for("index"))
+    return redirect(url_for("experiments_page"))
 
 
 @app.route("/experiments/delete", methods=["POST"])
@@ -171,7 +184,7 @@ def delete_experiments():
         shutil.rmtree(db.experiment_dir(exp_id), ignore_errors=True)
         deleted += 1
     flash(f"已刪除 {deleted} 個實驗 (執行中的不會刪除)", "ok")
-    return redirect(url_for("index"))
+    return redirect(url_for("experiments_page"))
 
 
 @app.route("/experiments/<int:exp_id>/notes", methods=["POST"])

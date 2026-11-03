@@ -2,7 +2,7 @@
 PostgreSQL 資料庫: 每次實驗的參數、結果、違規紀錄、人工標註都存在資料庫 helmet_lab
 連線字串從 .env (或環境變數) 的 DATABASE_URL 讀取, 例如 postgresql://postgres:密碼@localhost:5432/helmet_lab
 
-資料表 (依 ER Model v8):
+資料表 (依 ER Model v9):
     batch    批次 (一次送出多個實驗)
     model    安全帽模型版本 (權重路徑)
     video    影片 (test_videos/ 底下的檔名 + fps)
@@ -11,14 +11,18 @@ PostgreSQL 資料庫: 每次實驗的參數、結果、違規紀錄、人工標�
     track    run 裡的每台車 (tid = ByteTrack 編號, 每個 run 從 1 開始, 所以 (run_id, tid) 才唯一)
     record   違規紀錄, 掛在 track 底下 + 人工標註 (gt_label: tp 正確 / fp 誤報 / dup 重複計數, gt_plate 正確車牌)
     vt       每支影片每種違規實際有幾台 (人工數的真值),用來算 recall
+    calib    相機標定 (homography 矩陣、標定點、距離測試); run.calid 是有開測速的實驗用的標定
     img      從影片切出的單人裁切圖 + 人工真值 gt_ans
     ri       run 對 img 的預測; 多存 vid 用複合外鍵保證 run 和 img 是同一支影片
 
 對外函式回傳的欄位名稱維持舊版 (experiments / violations / tracks) 的命名, app.py 和網頁模板不用改。
 舊版資料表還在的話, init_db() 會自動把資料搬進新表 (舊表保留不刪)。
+calib 表第一次建立時, 會把 data/homography/*.json 和 configs/homography_matrix.json 搬進來 (檔案保留不刪)。
 """
 
 import os
+import glob
+import json
 import threading
 from datetime import datetime
 
@@ -26,11 +30,13 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .config import BASE_DIR, env
+from .config import BASE_DIR, CONFIG_DIR, env
 from .pipeline import VIOLATION_TYPES
 
 DATA_DIR = os.path.join(BASE_DIR, "data")
 EXPERIMENTS_DIR = os.path.join(DATA_DIR, "experiments")
+CALIB_DIR = os.path.join(DATA_DIR, "homography")   # 標定參考圖 (舊版的標定 json 也在這裡)
+LEGACY_HOMOGRAPHY = os.path.join(CONFIG_DIR, "homography_matrix.json")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS batch (
@@ -52,6 +58,17 @@ CREATE TABLE IF NOT EXISTS video (
 CREATE TABLE IF NOT EXISTS type (
     cid SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS calib (
+    calid SERIAL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    created_at TEXT,
+    matrix JSONB NOT NULL,           -- 3x3 homography (畫面像素 → 路面公尺)
+    points JSONB,                    -- 標定點: image_points / world_points / point_labels / reprojected / errors_m / image_size
+    tests JSONB NOT NULL DEFAULT '[]',   -- 兩點距離測試紀錄
+    rms DOUBLE PRECISION,            -- 標定點回推誤差 RMS (公尺)
+    image TEXT,                      -- 參考圖檔名 (data/homography/ 底下)
+    source TEXT, note TEXT
 );
 CREATE TABLE IF NOT EXISTS run (
     run_id SERIAL PRIMARY KEY,
@@ -118,6 +135,7 @@ CREATE TABLE IF NOT EXISTS ri (
     FOREIGN KEY (iid, vid) REFERENCES img(iid, vid) ON DELETE CASCADE
 );
 ALTER TABLE record ADD COLUMN IF NOT EXISTS clip_path TEXT;
+ALTER TABLE run ADD COLUMN IF NOT EXISTS calid INTEGER REFERENCES calib(calid);   -- 沒開測速 = NULL
 CREATE INDEX IF NOT EXISTS idx_run_bid ON run(bid);
 CREATE INDEX IF NOT EXISTS idx_record_track ON record(track_id);
 CREATE INDEX IF NOT EXISTS idx_img_vid ON img(vid);
@@ -175,13 +193,14 @@ SELECT setval(pg_get_serial_sequence('record', 'rid'), GREATEST((SELECT MAX(rid)
 # 回傳舊版欄位名稱, app.py / 網頁模板不用改
 _RUN_SELECT = """
 SELECT r.run_id AS id, r.name, b.name AS batch, v.path AS video, v.fps, m.weights AS model,
-       r.params, r.status, r.progress, r.created_at, r.started_at, r.finished_at,
+       r.params || jsonb_build_object('calib', COALESCE(cal.name, '')) AS params, r.calid, r.status, r.progress, r.created_at, r.started_at, r.finished_at,
        r.total_frames, r.processed_frames, r.elapsed_sec, r.avg_ms_per_frame, r.avg_track_ms,
        r.avg_plate_ms, r.avg_ocr_ms, r.output_video, r.log, r.error, r.notes
 FROM run r
 JOIN video v ON v.vid = r.vid
 LEFT JOIN model m ON m.mid = r.mid
 LEFT JOIN batch b ON b.bid = r.bid
+LEFT JOIN calib cal ON cal.calid = r.calid
 """
 
 _RECORD_SELECT = """
@@ -227,7 +246,10 @@ def connect():
 def init_db():
     os.makedirs(EXPERIMENTS_DIR, exist_ok=True)
     with connect() as conn:
+        new_calib = conn.execute("SELECT to_regclass('calib') IS NULL new").fetchone()["new"]
         conn.execute(SCHEMA)
+        if new_calib:
+            _import_calib_files(conn)
         conn.cursor().executemany("INSERT INTO type (name) VALUES (%s) ON CONFLICT (name) DO NOTHING",
                                   [(vt,) for vt in VIOLATION_TYPES])
         # 只在新表還沒用過時搬一次舊資料。不能用「run 是空的」判斷: 實驗全部刪掉後 run 也是空的,
@@ -238,6 +260,46 @@ def init_db():
             conn.execute(_MIGRATE)
             for r in conn.execute("SELECT run_id FROM run").fetchall():
                 conn.execute("UPDATE run SET log=%s WHERE run_id=%s", (_log_path(r["run_id"]), r["run_id"]))
+
+
+def _import_calib_files(conn):
+    """把舊版存成檔案的標定 (data/homography/*.json、configs/homography_matrix.json) 搬進 calib 表,
+    並依實驗參數裡的 homography_path 補上 run.calid (只有開測速的實驗)"""
+    files = sorted(glob.glob(os.path.join(CALIB_DIR, "*.json")))
+    if os.path.isfile(LEGACY_HOMOGRAPHY):
+        files.append(LEGACY_HOMOGRAPHY)
+    calids = {}
+    for path in files:
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(d, dict):   # 舊版 calibrate_camera.py 只存矩陣本身
+            d = {"matrix": d, "source": "calibrate_camera.py (舊版)"}
+        if "matrix" not in d:
+            continue
+        name = os.path.splitext(os.path.basename(path))[0]
+        calids[os.path.normcase(os.path.abspath(path))] = _insert_calib(conn, name, d)
+
+    for r in conn.execute("SELECT run_id, params FROM run WHERE params ? 'homography_path'").fetchall():
+        if r["params"].get("speed_enabled", True):
+            calid = calids.get(os.path.normcase(os.path.abspath(r["params"]["homography_path"])))
+            if calid:
+                conn.execute("UPDATE run SET calid=%s WHERE run_id=%s", (calid, r["run_id"]))
+
+
+_CALIB_POINT_KEYS = ("image_points", "world_points", "point_labels", "reprojected", "errors_m", "image_size")
+
+
+def _insert_calib(conn, name, d):
+    points = {k: d[k] for k in _CALIB_POINT_KEYS if d.get(k) is not None}
+    return conn.execute(
+        "INSERT INTO calib (name, created_at, matrix, points, tests, rms, image, source, note) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING calid",
+        (name, d.get("created_at"), Jsonb(d["matrix"]), Jsonb(points) if points else None,
+         Jsonb(d.get("tests") or []), d.get("rms_m"), d.get("image"), d.get("source"), d.get("note"))
+    ).fetchone()["calid"]
 
 
 def experiment_dir(exp_id):
@@ -270,15 +332,24 @@ def _video_id(conn, video):
 
 # ===== experiments (run) =====
 def create_experiment(name, video, params, batch=None):
+    """params["calib"] 是標定名稱, 存成 run.calid (沒開測速就不存)"""
+    params = dict(params)
+    calib = params.pop("calib", None)
     with connect() as conn:
+        calid = None
+        if calib and params.get("speed_enabled"):
+            row = conn.execute("SELECT calid FROM calib WHERE name=%s", (calib,)).fetchone()
+            if row is None:
+                raise ValueError(f"找不到相機標定: {calib}")
+            calid = row["calid"]
         vid = _video_id(conn, video)
         weights = params.get("helmet_model_path")
         mid = _upsert_id(conn, "model", "weights", weights, "mid") if weights else None
         bid = _upsert_id(conn, "batch", "name", batch, "bid", created_at=now()) if batch else None
         run_id = conn.execute(
-            "INSERT INTO run (vid, mid, bid, name, params, status, created_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING run_id",
-            (vid, mid, bid, name, Jsonb(params), "queued", now())).fetchone()["run_id"]
+            "INSERT INTO run (vid, mid, bid, calid, name, params, status, created_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING run_id",
+            (vid, mid, bid, calid, name, Jsonb(params), "queued", now())).fetchone()["run_id"]
         conn.execute("UPDATE run SET log=%s WHERE run_id=%s", (_log_path(run_id), run_id))
         return run_id
 
@@ -390,6 +461,64 @@ def list_tracks(exp_id):
         return [dict(r) for r in conn.execute(
             "SELECT track_id AS id, run_id AS experiment_id, tid AS track_id, class_name, first_sec, last_sec, "
             "frames, avg_speed_kmh, max_speed_kmh FROM track WHERE run_id=%s ORDER BY tid", (exp_id,)).fetchall()]
+
+
+# ===== 相機標定 (calib) =====
+def _calib_dict(row):
+    """攤平成跟舊版標定 json 檔一樣的欄位, 網頁和 pipeline 不用管 points 包在哪"""
+    if row is None:
+        return None
+    d = dict(row)
+    d.update(d.pop("points") or {})
+    d["rms_m"] = d.pop("rms")
+    return d
+
+
+def list_calibrations():
+    """所有標定, 新的在前; 多一個 runs = 用這個標定測速的實驗數"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT c.*, (SELECT COUNT(*) FROM run r WHERE r.calid = c.calid) runs FROM calib c "
+            "ORDER BY c.created_at DESC NULLS LAST, c.calid DESC").fetchall()
+    return [_calib_dict(r) for r in rows]
+
+
+def get_calibration(name=None, calid=None):
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM calib WHERE " + ("calid=%s" if calid is not None else "name=%s"),
+                           (calid if calid is not None else name,)).fetchone()
+    return _calib_dict(row)
+
+
+def calibration_exists(name):
+    with connect() as conn:
+        return conn.execute("SELECT EXISTS (SELECT 1 FROM calib WHERE name=%s) ok", (name,)).fetchone()["ok"]
+
+
+def add_calibration(name, record):
+    """record 欄位同 _calib_dict; 名稱重複會丟 psycopg.errors.UniqueViolation"""
+    with connect() as conn:
+        return _insert_calib(conn, name, record)
+
+
+def add_calibration_test(name, test):
+    """附加一筆距離測試, 回傳全部測試 (找不到標定回傳 None)"""
+    with connect() as conn:
+        row = conn.execute("UPDATE calib SET tests = tests || %s WHERE name=%s RETURNING tests",
+                           (Jsonb([test]), name)).fetchone()
+    return row["tests"] if row else None
+
+
+def calibration_users(name):
+    """用這個標定測速的實驗 [{"id", "name"}]"""
+    with connect() as conn:
+        return conn.execute("SELECT r.run_id AS id, r.name FROM run r JOIN calib c ON c.calid = r.calid "
+                            "WHERE c.name=%s ORDER BY r.run_id", (name,)).fetchall()
+
+
+def delete_calibration(name):
+    with connect() as conn:
+        conn.execute("DELETE FROM calib WHERE name=%s", (name,))
 
 
 # ===== 影片真值 (vt) =====

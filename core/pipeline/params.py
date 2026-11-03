@@ -4,7 +4,7 @@
 
 import os
 
-from ..config import BASE_DIR, CONFIG_DIR, env
+from ..config import BASE_DIR, env
 
 # ===== 預設參數 (網頁表單、命令列都從這裡取預設值; 模型路徑可在 .env 設定) =====
 DEFAULT_PARAMS = {
@@ -25,7 +25,7 @@ DEFAULT_PARAMS = {
     # 違規規則
     "motorcycle_restricted": False,  # 這段路是不是機車禁行
     "speed_enabled": True,
-    "homography_path": os.path.join(CONFIG_DIR, "homography_matrix.json"),
+    "calib": "",                   # 相機標定名稱 (資料庫 calib 表, 網頁實驗才有); 命令列版用 configs/homography_matrix.json
     "speed_limit_kmh": 10.0,
     "speed_history_len": 10,       # 用最近幾筆位置做速度平滑,避免單幀跳動
     "speed_zone_enabled": True,    # 只在測速區 (標定點圍成的範圍) 內測速,區外 homography 外插誤差大
@@ -49,7 +49,7 @@ PARAM_SPECS = [
     ("plate_conf", "車牌偵測信心門檻", "float", "偵測 / 追蹤", ""),
     ("motorcycle_restricted", "機車禁行路段", "bool", "違規規則", "勾選 = 偵測到機車即違規"),
     ("speed_enabled", "啟用測速", "bool", "違規規則", "需要相機標定矩陣"),
-    ("homography_path", "標定矩陣檔", "str", "違規規則", "「相機標定」頁產生的 json"),
+    ("calib", "相機標定", "calib", "違規規則", "「相機標定」頁的標定紀錄"),
     ("speed_limit_kmh", "速限 (km/h)", "float", "違規規則", ""),
     ("speed_history_len", "速度平滑筆數", "int", "違規規則", "用最近幾筆位置算速度"),
     ("speed_zone_enabled", "只在測速區內測速", "bool", "違規規則", "測速區 = 標定點圍成的路面範圍"),

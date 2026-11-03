@@ -20,7 +20,7 @@
   <h2>相機標定 <span class="mode-badge" id="mode-badge">1. 選參考圖</span></h2>
   <p class="muted small">
     跟 calibrate_camera.py 一樣:在路面照片上點已經量過真實距離的參考點 (至少 4 個),填入真實座標 (公尺) 算出矩陣,
-    再點兩點測距離檢查準確度。每次標定都會存成新檔,不會覆蓋舊的結果。
+    再點兩點測距離檢查準確度。每次標定都會存成新的一筆紀錄,不會覆蓋舊的結果。
   </p>
   <div class="btn-row" style="margin-bottom:10px">
     <label>影片 <select id="src-video">{% for v in videos %}<option>{{ v }}</option>{% endfor %}</select></label>
@@ -61,6 +61,7 @@
           <button type="button" id="btn-undo">復原上一點</button>
           <button type="button" id="btn-clear">清除所有點</button>
         </div>
+        <label class="small">名稱 <input type="text" id="calib-name" placeholder="留空 = H_日期-時間" style="width:100%"></label>
         <label class="small">備註 <input type="text" id="calib-note" placeholder="例如:路口 A 白天" style="width:100%"></label>
         <div style="margin-top:10px"><button type="button" class="primary" id="btn-compute">計算並儲存矩陣</button></div>
         <div id="calib-error" class="flash error" hidden></div>
@@ -81,7 +82,7 @@
         <div class="btn-row" style="margin-top:8px">
           <button type="button" class="primary" id="btn-save-test" disabled>儲存這筆測試</button>
           <button type="button" id="btn-reset-test">重點兩點</button>
-          <button type="button" id="btn-new-calib">重新標定 (另存新檔)</button>
+          <button type="button" id="btn-new-calib">重新標定 (另存一筆)</button>
         </div>
         <h4 style="margin:14px 0 4px">這次標定的測試紀錄</h4>
         <div class="table-wrap"><table>
@@ -95,28 +96,30 @@
 
 <section class="panel" id="calib-records">
   <h2>標定紀錄</h2>
-  <p class="muted small">綠底 = 目前建立實驗時預設使用的矩陣。「設為預設」後,建立實驗的「標定矩陣檔」就會帶入這個檔案。</p>
+  <p class="muted small">綠底 = 目前建立實驗時預設使用的標定。「設為預設」後,建立實驗的「相機標定」就會帶入這一筆。</p>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>檔案</th><th>建立時間</th><th>來源</th><th>備註</th><th class="num">點數</th><th class="num">回推誤差 RMS</th>
-      <th class="num">測試筆數</th><th class="num">平均測試誤差</th><th></th></tr></thead>
+    <thead><tr><th>名稱</th><th>建立時間</th><th>來源</th><th>備註</th><th class="num">點數</th><th class="num">回推誤差 RMS</th>
+      <th class="num">測試筆數</th><th class="num">平均測試誤差</th><th class="num">測速實驗</th><th></th></tr></thead>
     <tbody>
     {% for c in calibrations %}
       {% set errs = c.tests|selectattr("error_pct", "ne", none)|map(attribute="error_pct")|map("abs")|list %}
-      <tr class="{% if c.path|lower == current|lower %}is-current{% endif %}">
-        <td>{% if c.name %}<a href="{{ url_for('calibration_file', name=c.name, ext='json') }}" target="_blank">{{ c.name }}.json</a>{% else %}homography_matrix.json{% endif %}</td>
+      <tr class="{% if c.name == current %}is-current{% endif %}">
+        <td><a href="{{ url_for('calibration_get', name=c.name) }}" target="_blank" title="檢視完整資料 (JSON)">{{ c.name }}</a></td>
         <td>{{ c.created_at or "–" }}</td><td>{{ c.source or "–" }}</td><td>{{ c.note or "" }}</td>
-        <td class="num">{{ c.points or "–" }}</td>
+        <td class="num">{{ c.image_points|length if c.image_points else "–" }}</td>
         <td class="num">{{ "%.3f m"|format(c.rms_m) if c.rms_m is not none else "–" }}</td>
         <td class="num">{{ c.tests|length }}</td>
         <td class="num">{{ "%.1f%%"|format(errs|sum / errs|length) if errs else "–" }}</td>
+        <td class="num">{{ c.runs }}</td>
         <td class="btn-row" style="flex-wrap:nowrap">
-          {% if c.name and c.has_image %}<a class="btn" href="{{ url_for('calibration_page', open=c.name) }}">開啟測試</a>{% endif %}
-          <button type="button" data-default="{{ c.path }}">設為預設</button>
+          {% if c.image %}<a class="btn" href="{{ url_for('calibration_page', open=c.name) }}">開啟測試</a>{% endif %}
+          <button type="button" data-default="{{ c.name }}">設為預設</button>
+          <button type="button" class="danger" data-delete="{{ c.name }}">刪除</button>
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="9" class="muted">還沒有標定紀錄</td></tr>
+      <tr><td colspan="10" class="muted">還沒有標定紀錄</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -175,7 +178,7 @@ $('src-file').onchange = e => {
 
 // ---------- 標定 ----------
 function startCalib() {
-  calib = null; testPts = [];
+  calib = null; testPts = []; $('calib-name').value = '';   // 檔名不能重複, 每次標定重填
   rows = Array.from({length: 4}, () => ({label: '', x: null, y: null, px: null, py: null}));
   renderRows(); setMode('calib');
 }
@@ -218,7 +221,7 @@ $('btn-compute').onclick = async () => {
   if (done.some(r => r.x == null || r.y == null || isNaN(r.x) || isNaN(r.y))) return fail('有點過的列沒有填真實座標 X / Y');
   const body = {
     image_points: done.map(r => [r.px, r.py]), world_points: done.map(r => [r.x, r.y]),
-    labels: done.map(r => r.label), source, note: $('calib-note').value,
+    labels: done.map(r => r.label), source, name: $('calib-name').value, note: $('calib-note').value,
     image: imageDataUrl(), image_size: [cv.width, cv.height],
   };
   try {
@@ -245,7 +248,7 @@ function startTest() {
   testPts = [];
   const s = $('calib-summary');
   s.replaceChildren();
-  const lines = [`已存檔: ${calib.name}.json`, `標定點 ${calib.image_points.length} 個,回推誤差 RMS ${calib.rms_m.toFixed(3)} m`];
+  const lines = [`已儲存: ${calib.name}`, `標定點 ${calib.image_points.length} 個,回推誤差 RMS ${calib.rms_m.toFixed(3)} m`];
   if (calib.source) lines.push(`來源: ${calib.source}`);
   lines.forEach(t => { const d = document.createElement('div'); d.textContent = t; s.appendChild(d); });
   renderTests(); updateTest(); setMode('test');
@@ -274,9 +277,12 @@ function renderTests() {
 }
 $('btn-save-test').onclick = async () => {
   const body = {p1: testPts[0], p2: testPts[1], distance_m: testDistance(), actual_m: $('t-actual').value, note: $('t-note').value};
-  const res = await fetch(`/api/calibration/${calib.name}/tests`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  const data = await res.json();
-  if (!res.ok) return alert(data.error || '儲存失敗');
+  let data;
+  try {
+    const res = await fetch(`/api/calibration/${encodeURIComponent(calib.name)}/tests`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    data = await res.json().catch(() => ({}));
+    if (!res.ok) return alert(data.error || '儲存失敗');
+  } catch (e) { return alert('儲存失敗, 連不到伺服器'); }
   calib.tests = data.tests; renderTests();
   testPts = []; $('t-actual').value = ''; $('t-note').value = ''; updateTest(); draw();
   refreshRecords();
@@ -333,26 +339,38 @@ function draw() {
 }
 
 // ---------- 標定紀錄 ----------
-function bindDefaultButtons() {
+function bindRecordButtons() {
   document.querySelectorAll('[data-default]').forEach(b => b.onclick = async () => {
-    const res = await fetch('/api/calibration/default', {method: 'POST', body: new URLSearchParams({path: b.dataset.default})});
-    const data = res.ok ? await res.json() : {};
-    if (data.saved) refreshRecords(); else alert('設定失敗');
+    try {
+      const res = await fetch('/api/calibration/default', {method: 'POST', body: new URLSearchParams({name: b.dataset.default})});
+      const data = res.ok ? await res.json() : {};
+      if (data.saved) refreshRecords(); else alert('設定失敗');
+    } catch (e) { alert('設定失敗, 連不到伺服器'); }
+  });
+  document.querySelectorAll('[data-delete]').forEach(b => b.onclick = async () => {
+    const name = b.dataset.delete;
+    if (!confirm(`確定刪除標定「${name}」和參考圖?刪除後無法復原。\n如果它是目前的預設標定,建立實驗會改用最新的一筆。`)) return;
+    try {
+      const res = await fetch(`/api/calibration/${encodeURIComponent(name)}`, {method: 'DELETE'});
+      if (!res.ok) return alert((await res.json().catch(() => ({}))).error || '刪除失敗');
+    } catch (e) { return alert('刪除失敗, 連不到伺服器'); }
+    if (calib && calib.name === name) { location.href = '/calibration'; return; }   // 正在測試的那筆被刪了
+    refreshRecords();
   });
 }
-bindDefaultButtons();
+bindRecordButtons();
 // 存好矩陣 / 測試後, 在背景重抓下方的標定紀錄換上去 (不整頁重新整理, 測試中的狀態不會不見)
 async function refreshRecords() {
   if (calib) history.replaceState(null, '', '/calibration?open=' + encodeURIComponent(calib.name));
   try {
     const html = await (await fetch('/calibration')).text();
     const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('calib-records');
-    if (fresh) { $('calib-records').replaceWith(fresh); bindDefaultButtons(); }
+    if (fresh) { $('calib-records').replaceWith(fresh); bindRecordButtons(); }
   } catch (e) { /* 抓不到就算了, 手動重新整理也看得到 */ }
 }
 if (OPEN_NAME) {
   fetch(`/api/calibration/${encodeURIComponent(OPEN_NAME)}`).then(r => r.json()).then(async data => {
-    await loadImage(`/calibration/file/${data.name}.jpg`, data.source);
+    await loadImage(`/calibration/image/${encodeURIComponent(data.name)}`, data.source);
     calib = data; startTest();
   }).catch(() => alert('開啟標定紀錄失敗'));
 }

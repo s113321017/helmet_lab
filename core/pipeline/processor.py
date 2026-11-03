@@ -18,7 +18,7 @@ from .gt_match import GtMatcher
 
 
 def process_video(video_path, params, out_dir, on_violation=None, on_progress=None,
-                  should_stop=None, log=print, gt_imgs=None):
+                  should_stop=None, log=print, gt_imgs=None, calib=None):
     """
     處理一支影片。
         params       : 要覆蓋 DEFAULT_PARAMS 的參數
@@ -27,6 +27,7 @@ def process_video(video_path, params, out_dir, on_violation=None, on_progress=No
         on_progress  : on_progress(進度0~1, 已處理幀數)
         should_stop  : 回傳 True 就提前結束
         gt_imgs      : 人工標註畫面 (img 真值), 跑的時候比對那個時間、位置偵測到什麼 (見 gt_match.py)
+        calib        : 相機標定 {"matrix", "image_points", "image_size", ...}, 測速用 (None = 不測速)
     回傳摘要 dict (含 records 違規清單、tracks 每台車統計、計時資訊、gt_results 真值比對結果)
     """
     p = normalize_params(params)
@@ -49,7 +50,7 @@ def process_video(video_path, params, out_dir, on_violation=None, on_progress=No
         total_frames = min(total_frames, max_raw)
 
     # ----- 測速 (需要相機標定矩陣) -----
-    homography_matrix, speed_zone = (load_homography_matrix(p["homography_path"], (w, h), log)
+    homography_matrix, speed_zone = (load_homography_matrix(calib, (w, h), log)
                                      if p["speed_enabled"] else (None, None))
     if not p["speed_zone_enabled"]:
         speed_zone = None
