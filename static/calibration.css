@@ -1,0 +1,18 @@
+/* 相機標定頁 (templates/calibration.html) 專用樣式 */
+.calib-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .calib-grid { grid-template-columns: minmax(0, 1fr); } }
+.canvas-wrap { position: relative; background: #000; border-radius: 6px; overflow: hidden; min-height: 120px; }
+.canvas-wrap canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+.canvas-wrap .placeholder { color: #aaa; padding: 40px; text-align: center; }
+.mode-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px;
+              background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
+.pts input[type=number] { width: 72px; }
+.pts input[type=text] { width: 100%; min-width: 90px; }
+.result-box { background: var(--accent-soft); border-radius: 6px; padding: 8px 12px; font-size: 13px; margin: 8px 0; }
+.big-dist { font-size: 22px; font-weight: 700; }
+tr.is-current td { background: var(--ok-soft); }
+.rect-diagram { display: block; width: 100%; max-width: 220px; margin: 6px auto; }
+.rect-diagram line { stroke: var(--accent); stroke-width: 3; }
+.rect-diagram line.cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.rect-diagram text { fill: var(--text); font-size: 11px; font-weight: 700; }
+.rect-diagram .muted-text { fill: var(--muted); font-weight: 400; font-size: 9px; }

@@ -289,7 +289,8 @@ def _import_calib_files(conn):
                 conn.execute("UPDATE run SET calid=%s WHERE run_id=%s", (calid, r["run_id"]))
 
 
-_CALIB_POINT_KEYS = ("image_points", "world_points", "point_labels", "reprojected", "errors_m", "image_size")
+_CALIB_POINT_KEYS = ("image_points", "world_points", "point_labels", "reprojected", "errors_m", "image_size",
+                     "rect")   # rect = 用兩條線標定時的 {w: 兩線間距, l: 第一條線長度}; 自由點選沒有
 
 
 def _insert_calib(conn, name, d):

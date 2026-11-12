@@ -1,5 +1,5 @@
 """
-相機標定 (Homography): 在參考圖上點標定點算矩陣, 再點兩點測距離檢查準確度
+相機標定 (Homography): 在參考圖上沿兩條平行的路面標線各拉一條線 (或自由點選標定點) 算矩陣, 再點兩點測距離檢查準確度
 每次標定存成資料庫 calib 表的新一筆 (名稱沒填用 H_<時間>), 參考圖存在 data/homography/<名稱>.jpg, 不會覆蓋舊的結果
 """
 
@@ -106,6 +106,13 @@ def calibration_create():
     elif db.calibration_exists(name):
         return jsonify({"error": f"「{name}」已經存在,請換一個名稱"}), 400
 
+    rect = data.get("rect")
+    if rect is not None:
+        try:
+            rect = {"w": float(rect["w"]), "l": float(rect["l"])}
+        except (KeyError, TypeError, ValueError):
+            return jsonify({"error": "矩形資料格式錯誤"}), 400
+
     back = cv2.perspectiveTransform(img_pts.reshape(-1, 1, 2), matrix).reshape(-1, 2)
     errors = np.linalg.norm(back - world_pts, axis=1)
 
@@ -122,7 +129,7 @@ def calibration_create():
         "point_labels": [str(s) for s in data.get("labels", [])][:len(img_pts)],
         "reprojected": back.round(4).tolist(), "errors_m": errors.round(4).tolist(),
         "rms_m": round(float(np.sqrt(np.mean(errors ** 2))), 4),
-        "image": image_file, "image_size": data.get("image_size"),
+        "image": image_file, "image_size": data.get("image_size"), "rect": rect,
         "source": str(data.get("source") or ""), "note": str(data.get("note") or ""),
         "created_at": db.now(), "tests": [],
     }

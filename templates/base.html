@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}違規偵測實驗平台{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=css_version) }}">
+  <link rel="stylesheet" href="{{ static_url('style.css') }}">
+  {% block head %}{% endblock %}
   <script>
   // 畫面出來前就套用側邊欄收合狀態, 避免閃一下
   (() => {

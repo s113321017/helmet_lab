@@ -9,7 +9,7 @@
     calibration.py   相機標定
 """
 
-from flask import Flask
+from flask import Flask, url_for
 
 from core import db
 from core.config import env
@@ -28,10 +28,13 @@ app.jinja_env.globals.update(VIOLATION_TYPES=VIOLATION_TYPES, STATUS_TEXT=STATUS
 
 @app.context_processor
 def static_version():
-    """CSS 網址帶上修改時間, 改了樣式瀏覽器才不會用舊的快取"""
+    """static_url('style.css'): 靜態檔 (CSS / JS) 網址帶上修改時間, 改了之後瀏覽器才不會用舊的快取"""
     import os
-    path = os.path.join(app.static_folder, "style.css")
-    return {"css_version": int(os.path.getmtime(path)) if os.path.exists(path) else 0}
+
+    def static_url(filename):
+        path = os.path.join(app.static_folder, filename)
+        return url_for("static", filename=filename, v=int(os.path.getmtime(path)) if os.path.exists(path) else 0)
+    return {"static_url": static_url}
 
 
 @app.template_filter("fmt")
