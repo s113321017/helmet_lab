@@ -12,6 +12,9 @@ let drag = null, selected = null, suppressClick = false;
 let hover = null;                         // 滑鼠在畫布上的位置, 標定和測距時在這裡畫十字參考線
 let calib = null;                         // 存好的標定紀錄 (含 matrix)
 let testPts = [];
+let dashEnds = [];                        // 第一條線貼齊時找到的虛線端點 (畫在圖上): {p: [x, y], used: 有沒有被吸住}
+let imageUrl = null, snapSeq = 0;         // 貼齊用的參考圖 (第一次貼齊時才產生); snapSeq 擋掉過期的回應
+const SNAP_RADIUS = 40;                   // 端點吸附範圍 (螢幕上的 px)
 
 function $(id) { return document.getElementById(id); }
 function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -27,9 +30,9 @@ function updateHint() {
   $('cv-hint').textContent = mode === 'test' ? '點兩個點測距離,再點會重新開始'
     : mode !== 'calib' ? ''
     : !rectMode ? '自由點選:依序點選標定點,已經點的點可以直接拖動;點錯可按「復原上一點」'
-    : placed() ? '拖端點貼齊標線,拖線中間的方塊可整條平移;點選端點會出現放大鏡,點畫面空白處取消選取'
+    : placed() ? '拖端點或線中間的方塊微調 (不會再自動吸附);點選端點會出現放大鏡,點畫面空白處取消選取'
     : rows[0] && rows[0].px != null ? '第二條線:沿著另一條平行的標線 (例如白線) 按住拖拉,長短不拘'
-    : '第一條線:沿著有長度依據的標線 (例如黃色虛線) 按住拖拉,從一段的起點拉到「長度」公尺外';
+    : '第一條線:沿著有長度依據的標線 (例如黃色虛線) 按住拖拉,起點和終點拉到虛線段的頭或尾附近';
 }
 
 // ---------- 參考圖 ----------
@@ -38,13 +41,13 @@ function loadImage(src, label) {
     img.onload = () => {
       cv.width = img.naturalWidth; cv.height = img.naturalHeight;
       cv.hidden = false; $('cv-empty').hidden = true;
-      source = label; resolve();
+      source = label; imageUrl = null; resolve();
     };
     img.onerror = () => reject(new Error('圖片載入失敗'));
     img.src = src;
   });
 }
-$('btn-frame').onclick = async () => {
+$('btn-frame').onclick = async () => {// 從測試影片截圖
   const v = $('src-video').value, t = parseFloat($('src-t').value) || 0;
   if (!v) return alert('test_videos/ 裡沒有影片');
   try {
@@ -52,7 +55,7 @@ $('btn-frame').onclick = async () => {
     startCalib();
   } catch (e) { alert('截取失敗,秒數可能超過影片長度'); }
 };
-$('src-file').onchange = e => {
+$('src-file').onchange = e => {//從電腦上傳圖片
   const f = e.target.files[0];
   if (!f) return;
   const reader = new FileReader();
@@ -64,7 +67,7 @@ $('src-file').onchange = e => {
 function rectSize() { return [parseFloat($('rect-w').value), parseFloat($('rect-l').value)]; }
 // 角 i 的真實座標: 左線 X = 0、右線 X = 間距; 近端 Y = 0、遠端 Y = 長度
 function worldOf(i, w, l) { return [(i % 2) * w, (i >> 1) * l]; }
-function syncWorld() {
+function syncWorld() {// 依照間距、長度，重算4個角的真實座標
   if (!rectMode) return;
   const [w, l] = rectSize(), ok = w > 0 && l > 0;
   rows.forEach((r, i) => { const [x, y] = worldOf(i, w, l); r.x = ok ? x : null; r.y = ok ? y : null; r.label = CORNER_NAMES[i]; });
@@ -93,6 +96,45 @@ function finishLine(a, b) {
     setCorner(1, q0); setCorner(3, q2);
   }
   return true;
+}
+
+// ---------- 貼齊標線 (演算法在後端 core/calib_snap.py) ----------
+// 回傳後端結果 ({ok, a, b, ends, message}); 沒開貼齊、連不到伺服器或這段時間又拉了別的線回傳 null
+async function requestSnap(a, b, dashed) {
+  if (!$('snap-on').checked) { $('snap-msg').textContent = ''; return null; }
+  const seq = ++snapSeq;
+  $('snap-msg').textContent = '貼齊中…';
+  imageUrl = imageUrl || imageDataUrl();
+  let data;
+  try {
+    const res = await fetch('/api/calibration/snap', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                     body: JSON.stringify({image: imageUrl, a, b, dashed})});
+    data = await res.json();
+    if (!res.ok) data = {ok: false, message: data.error || '貼齊失敗'};
+  } catch (e) { data = {ok: false, message: '貼齊失敗,連不到伺服器'}; }
+  if (seq !== snapSeq) return null;
+  $('snap-msg').textContent = data.message || '';
+  return data;
+}
+// 第一條線貼齊: 線對準標線中心, 兩端各自吸到附近 (螢幕上 SNAP_RADIUS px 內) 最近的虛線端點,
+// 附近沒有端點的那一頭留在手拉的位置 (投影到中心線上); 回傳 [a, b]
+async function snapFirstLine(a, b) {
+  const r = await requestSnap(a, b, true);
+  dashEnds = [];
+  if (!r || !r.ok) return [a, b];
+  const ends = r.ends || [], radius = SNAP_RADIUS * screenPx();
+  dashEnds = ends.map(p => ({p, used: false}));
+  const nearest = q => {
+    let best = null, bd = radius;
+    dashEnds.forEach(d => { const dd = Math.hypot(d.p[0] - q[0], d.p[1] - q[1]); if (dd < bd) { best = d; bd = dd; } });
+    return best;
+  };
+  const out = [r.a, r.b].map(q => { const d = nearest(q); if (d) d.used = true; return d ? d.p : q; });
+  const missed = [r.a, r.b].filter((q, i) => out[i] === q).length;
+  if (missed) $('snap-msg').textContent += missed === 2 ? ';兩端附近都沒有虛線端點,保留手拉的位置'
+                                                         : ';有一端附近沒有虛線端點,保留手拉的位置';
+  else $('snap-msg').textContent += ';兩端都吸到虛線端點';
+  return out;
 }
 function enterRect() {
   // 從自由點選回來: 前 4 個點都點過就沿用當矩形的角, 否則重新畫
@@ -137,7 +179,10 @@ function renderRows() {
     });
   });
 }
-function clearPoints() { rows.forEach(r => r.px = r.py = null); selected = null; renderRows(); updateHint(); draw(); }
+function clearPoints() {
+  rows.forEach(r => r.px = r.py = null); selected = null; dashEnds = []; $('snap-msg').textContent = '';
+  renderRows(); updateHint(); draw();
+}
 $('btn-add-row').onclick = () => {
   if (rectMode) enterFree(false);
   rows.push({label: '', x: null, y: null, px: null, py: null}); renderRows();
@@ -261,6 +306,7 @@ $('btn-new-calib').onclick = () => {
     $('rect-w').value = keep.rect.w; $('rect-l').value = keep.rect.l;
     if (!rectMode) enterRect();
     startCalib();
+    dashEnds = [];
     keep.image_points.forEach((p, i) => { rows[i].px = p[0]; rows[i].py = p[1]; });
     renderRows(); updateHint(); draw();
     return;
@@ -326,16 +372,22 @@ cv.addEventListener('pointermove', e => {
   }
 });
 cv.addEventListener('pointerleave', () => { hover = null; if (!drag) draw(); });
-function endPointer() {
+async function endPointer() {
   if (drawing) {
-    const {a, b} = drawing;
+    let {a, b} = drawing;
     drawing = null;
-    // 拖太短 (或只是點一下) 不算; 第二條線幾乎水平的話對不到第一條線的高度, 也要重拉
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) >= 10 * screenPx() && !finishLine(a, b))
-      alert('第二條線要沿著道路方向拉 (不能是水平線)');
+    // 拖太短 (或只是點一下) 不算
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 10 * screenPx()) { draw(); return; }
+    if (rows[0].px == null) {
+      [a, b] = await snapFirstLine(a, b);
+    } else {
+      const r = await requestSnap(a, b, false);   // 第二條線只用方向, 貼齊後再放到同高度
+      if (r && r.ok) [a, b] = [r.a, r.b];
+    }
+    if (!finishLine(a, b)) alert('第二條線要沿著道路方向拉 (不能是水平線)');   // 幾乎水平對不到第一條線的高度
     renderRows(); updateHint(); draw();
   } else if (drag) {
-    drag = null; renderRows(); draw();
+    drag = null; renderRows(); draw();   // 拖曳微調照放的位置, 不再自動吸附
   }
 }
 cv.addEventListener('pointerup', endPointer);
@@ -409,6 +461,14 @@ function drawRect(s) {
   const fmt = v => v == null ? '?' : +v.toFixed(2);
   rows.forEach((r, i) => marker(r.px, r.py, i === selected ? '#ffb000' : '#e33', `${i + 1} (${fmt(r.x)}, ${fmt(r.y)})`));
 }
+// 找到的虛線端點: 空心小圓 = 可以吸的位置, 實心黃點 = 第一條線吸住的端點
+function drawDashes(s) {
+  dashEnds.forEach(d => {
+    ctx.beginPath(); ctx.arc(d.p[0], d.p[1], (d.used ? 5 : 4) * s, 0, Math.PI * 2);
+    if (d.used) { ctx.fillStyle = '#ffd400'; ctx.fill(); }
+    ctx.lineWidth = 2 * s; ctx.strokeStyle = d.used ? '#000' : '#ffd400'; ctx.stroke();
+  });
+}
 // 放大鏡: 拖動或選中角點時, 在旁邊放大顯示原圖 (不含畫上去的線)
 function drawLoupe(p, s) {
   const R = 70 * s, src = R / 4, gap = 30 * s;
@@ -435,6 +495,7 @@ function draw() {
     line([g[0], 0], [g[0], cv.height], 'rgba(255,255,255,.85)', 1 * s);
     line([0, g[1]], [cv.width, g[1]], 'rgba(255,255,255,.85)', 1 * s);
   }
+  if (mode === 'calib' && rectMode) drawDashes(s);
   if (mode === 'calib' && rectMode && placed()) {
     drawRect(s);
   } else if (mode === 'calib' && rectMode) {

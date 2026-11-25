@@ -14,6 +14,7 @@ import psycopg
 from flask import render_template, request, jsonify, abort, send_from_directory, Response
 
 from core import db
+from core.calib_snap import snap_line
 
 from . import app
 from .common import list_videos, video_path, read_frame, remove_file
@@ -81,6 +82,22 @@ def _decode_image(data_url):
     if not m:
         return None
     return cv2.imdecode(np.frombuffer(base64.b64decode(m.group(1)), np.uint8), cv2.IMREAD_COLOR)
+
+
+@app.route("/api/calibration/snap", methods=["POST"])
+def calibration_snap():
+    """把手拉的線段貼到附近的路面標線中心 (dashed = 再找虛線每段的頭尾端點); 演算法在 core/calib_snap.py"""
+    data = request.get_json(force=True)
+    frame = _decode_image(data.get("image"))
+    try:
+        a, b = [[float(v) for v in data[k]] for k in ("a", "b")]
+        if len(a) != 2 or len(b) != 2:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "線段格式錯誤"}), 400
+    if frame is None:
+        return jsonify({"error": "圖片格式錯誤"}), 400
+    return jsonify(snap_line(frame, a, b, dashed=bool(data.get("dashed"))))
 
 
 @app.route("/api/calibration", methods=["POST"])

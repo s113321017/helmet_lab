@@ -7,8 +7,8 @@
 <section class="panel">
   <h2>相機標定 <span class="mode-badge" id="mode-badge">1. 選參考圖</span></h2>
   <p class="muted small">
-    沿著兩條平行的路面標線 (例如黃色虛線和白線) 各拉一條線,輸入兩線間距和第一條線的長度,就能算出矩陣;
-    之後點兩點測距離檢查準確度。每次標定都會存成新的一筆紀錄,不會覆蓋舊的結果。
+    沿著兩條平行的路面標線 (例如黃色虛線和白線) 各拉一條線,會自動貼齊標線中心,第一條線的兩端會吸到附近的虛線端點;
+    輸入兩線間距和第一條線的長度,就能算出矩陣。之後點兩點測距離檢查準確度。每次標定都會存成新的一筆紀錄,不會覆蓋舊的結果。
   </p>
   <div class="btn-row" style="margin-bottom:10px">
     <label>影片 <select id="src-video">{% for v in videos %}<option>{{ v }}</option>{% endfor %}</select></label>
@@ -33,6 +33,8 @@
             <label class="small">兩線間距 (m) <input type="number" id="rect-w" step="0.01" min="0" style="width:80px"></label>
             <label class="small">第一條線長度 (m) <input type="number" id="rect-l" step="0.01" min="0" style="width:80px"></label>
           </div>
+          <label class="small"><input type="checkbox" id="snap-on" checked> 放開時自動貼齊標線</label>
+          <div class="muted small" id="snap-msg"></div>
           <svg class="rect-diagram" viewBox="0 0 200 100" aria-hidden="true">
             <line class="cross" x1="30" y1="82" x2="170" y2="82"/><line class="cross" x1="75" y1="18" x2="125" y2="18"/>
             <line x1="30" y1="82" x2="75" y2="18"/><line x1="170" y1="82" x2="125" y2="18"/>
@@ -42,9 +44,10 @@
             <text class="muted-text" x="100" y="96" text-anchor="middle">近端 (靠近相機)</text>
           </svg>
           <ol class="muted small" style="margin:4px 0;padding-left:18px">
-            <li>第一條線:沿著有長度依據的標線 (例如黃色虛線) 按住拖拉,從一段虛線的起點拉到「長度」公尺外 (例如下一段的起點)。</li>
-            <li>第二條線:沿著另一條平行的標線 (例如白線) 按住拖拉,長短不拘;兩端會自動放到跟第一條線兩端同高度的位置。</li>
-            <li>拖端點微調,讓 1–2、3–4 在路面上是橫越道路的同一條線。</li>
+            <li>第一條線:沿著有長度依據的標線 (例如黃色虛線) 按住拖拉,起點和終點拉到虛線段的頭或尾附近。
+              放開後會貼齊標線中心,兩端吸到最近的虛線端點 (圖上的小圓點);附近沒有端點的那一頭保留手拉的位置。</li>
+            <li>第二條線:沿著另一條平行的標線 (例如白線) 按住拖拉,長短不拘;貼齊後兩端會放到跟第一條線兩端同高度的位置。</li>
+            <li>檢查端點對不對 (點端點會出現放大鏡);拖端點或線中間的方塊可以微調,微調不會再自動吸附。</li>
           </ol>
           <div class="btn-row" style="margin:8px 0">
             <button type="button" id="btn-redraw">重拉兩條線</button>
