@@ -1,5 +1,6 @@
-// 相機標定頁 (templates/calibration.html) 的互動: 拉線標定、拖曳調整、格線預覽、測試距離、標定紀錄
-// OPEN_NAME 由樣板帶入 (要用到伺服器的值, 留在 calibration.html)
+// 相機標定頁 (calibration.html) 的互動: 拉線標定、拖曳調整、格線預覽、測試距離、標定紀錄
+// calibration.html?open=<名稱>: 從標定紀錄「開啟測試」進來, 直接打開那一筆
+const OPEN_NAME = qs('open') || '';
 const CORNER_NAMES = ['近左', '近右', '遠左', '遠右'];
 const LINES = [[0, 2], [1, 3]];   // 左線、右線 (角的索引: 近端→遠端); 拖線中間的方塊 = 整條線平移
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
@@ -16,7 +17,6 @@ let dashEnds = [];                        // 第一條線貼齊時找到的虛�
 let imageUrl = null, snapSeq = 0;         // 貼齊用的參考圖 (第一次貼齊時才產生); snapSeq 擋掉過期的回應
 const SNAP_RADIUS = 40;                   // 端點吸附範圍 (螢幕上的 px)
 
-function $(id) { return document.getElementById(id); }
 function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 function setMode(m) {
   mode = m;
@@ -51,7 +51,7 @@ $('btn-frame').onclick = async () => {// 從測試影片截圖
   const v = $('src-video').value, t = parseFloat($('src-t').value) || 0;
   if (!v) return alert('test_videos/ 裡沒有影片');
   try {
-    await loadImage(`/calibration/frame?video=${encodeURIComponent(v)}&t=${t}&_=${Date.now()}`, `${v} @ ${t}s`);
+    await loadImage(`api/calibration/frame?video=${encodeURIComponent(v)}&t=${t}&_=${Date.now()}`, `${v} @ ${t}s`);
     startCalib();
   } catch (e) { alert('截取失敗,秒數可能超過影片長度'); }
 };
@@ -82,14 +82,39 @@ function atHeight(A, B, y) {
   const t = (y - A[1]) / dy;
   return [A[0] + (B[0] - A[0]) * t, y];
 }
-// 拉完一條線: 第一條線的兩端 = 角 0 (近)、2 (遠); 第二條線只取方向, 兩端放在跟第一條線兩端同高度的位置,
+// 相機規格: 焦距 (px) = 畫面寬 × fRatio, 用來推算路面的橫向方向 (見 crossVanishingPoint)
+// S25 主鏡頭等效焦距 24 mm (4:3 照片寬 34.6 mm) → 24 / 34.6 ≈ 0.69; 16:9 錄影的寬度跟照片相同
+// 規格值不用很準: 焦距差 10% 推算結果仍然有效; 鏡頭要固定 1× 主鏡頭、關閉防手震, 焦距才會跟規格一樣
+const CAMERAS = {
+  s25: {name: 'Samsung Galaxy S25 主鏡頭 (1×)', fRatio: 0.6875},
+};
+$('cam-spec').innerHTML = Object.entries(CAMERAS).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('');
+
+// 路面橫向線的消失點 V2 (橫越道路的線在畫面上都會收攏到這一點); 回傳 {v2, yaw} 或 null (= 橫向就是水平)
+// 1. 兩條線 (都沿著道路) 的交點 = 道路消失點 V1
+// 2. 手機左右擺水平 → 地平線是水平的, V2 跟 V1 一樣高
+// 3. 沿道路和橫越道路互相垂直: (x1 − cx)(x2 − cx) + (y1 − cy)² + f² = 0 → 解出 V2 的 x
+// 相機正對道路 (V1 在畫面中線上) 時 V2 在無限遠, 橫向線是水平的, 跟「同一高度」一樣
+function crossVanishingPoint(A, B, C, D) {
+  const v1 = intersect(A, B, C, D);
+  if (!v1 || v1[1] >= Math.min(A[1], B[1], C[1], D[1])) return null;   // 兩線平行或往下收攏 (不合理), 退回同一高度
+  const f = CAMERAS[$('cam-spec').value].fRatio * cv.width, cx = cv.width / 2, cy = cv.height / 2;
+  const dx = v1[0] - cx, yaw = Math.atan2(dx, Math.hypot(f, v1[1] - cy)) * 180 / Math.PI;   // 相機偏離道路的角度
+  const x2 = cx - (f * f + (v1[1] - cy) ** 2) / dx;
+  return Number.isFinite(x2) && Math.abs(x2) < 1e7 ? {v2: [x2, v1[1]], yaw} : {v2: null, yaw};
+}
+// 拉完一條線: 第一條線的兩端 = 角 0 (近)、2 (遠); 第二條線只取方向, 兩端放在第一條線兩端「真實路面上的正對面」:
+// 從第一條線的端點往橫向消失點 V2 連線, 跟第二條線的交點 (推算不出 V2 時退回畫面上同一高度);
 // 再依左右決定誰是左線 (X = 0)
 function finishLine(a, b) {
   const [near, far] = a[1] >= b[1] ? [a, b] : [b, a];   // 畫面下方 = 近端
   if (rows[0].px == null) { setCorner(0, near); setCorner(2, far); return true; }
   const p0 = [rows[0].px, rows[0].py], p2 = [rows[2].px, rows[2].py];
-  const q0 = atHeight(near, far, p0[1]), q2 = atHeight(near, far, p2[1]);
+  const vp = crossVanishingPoint(p0, p2, near, far);
+  const across = p => vp && vp.v2 ? intersect(p, vp.v2, near, far) : atHeight(near, far, p[1]);
+  const q0 = across(p0), q2 = across(p2);
   if (!q0 || !q2) return false;
+  if (vp) $('snap-msg').textContent += `${$('snap-msg').textContent ? ';' : ''}相機偏離道路約 ${Math.abs(vp.yaw).toFixed(1)}°`;
   if (q0[0] < p0[0]) {   // 第二條線在左邊
     setCorner(1, p0); setCorner(3, p2); setCorner(0, q0); setCorner(2, q2);
   } else {
@@ -107,11 +132,8 @@ async function requestSnap(a, b, dashed) {
   imageUrl = imageUrl || imageDataUrl();
   let data;
   try {
-    const res = await fetch('/api/calibration/snap', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                                     body: JSON.stringify({image: imageUrl, a, b, dashed})});
-    data = await res.json();
-    if (!res.ok) data = {ok: false, message: data.error || '貼齊失敗'};
-  } catch (e) { data = {ok: false, message: '貼齊失敗,連不到伺服器'}; }
+    data = await api('api/calibration/snap', {method: 'POST', json: {image: imageUrl, a, b, dashed}});
+  } catch (e) { data = {ok: false, message: '貼齊失敗: ' + e.message}; }
   if (seq !== snapSeq) return null;
   $('snap-msg').textContent = data.message || '';
   return data;
@@ -210,12 +232,10 @@ $('btn-compute').onclick = async () => {
     rect: rectMode ? {w, l} : null,
   };
   try {
-    const res = await fetch('/api/calibration', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    const data = await res.json();
-    if (!res.ok) return fail(data.error || '計算失敗');
-    calib = data; startTest();
-    refreshRecords();
-  } catch (e) { fail('連不到伺服器'); }
+    calib = await api('api/calibrations', {method: 'POST', json: body});
+  } catch (e) { return fail(e.message); }
+  startTest();
+  refreshRecords();
 };
 // 存原圖 (不含畫上去的點)
 function imageDataUrl() {
@@ -290,10 +310,8 @@ $('btn-save-test').onclick = async () => {
   const body = {p1: testPts[0], p2: testPts[1], distance_m: testDistance(), actual_m: $('t-actual').value, note: $('t-note').value};
   let data;
   try {
-    const res = await fetch(`/api/calibration/${encodeURIComponent(calib.name)}/tests`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    data = await res.json().catch(() => ({}));
-    if (!res.ok) return alert(data.error || '儲存失敗');
-  } catch (e) { return alert('儲存失敗, 連不到伺服器'); }
+    data = await api(`api/calibrations/${encodeURIComponent(calib.name)}/tests`, {method: 'POST', json: body});
+  } catch (e) { return alert('儲存失敗: ' + e.message); }
   calib.tests = data.tests; renderTests();
   testPts = []; $('t-actual').value = ''; $('t-note').value = ''; updateTest(); draw();
   refreshRecords();
@@ -381,7 +399,7 @@ async function endPointer() {
     if (rows[0].px == null) {
       [a, b] = await snapFirstLine(a, b);
     } else {
-      const r = await requestSnap(a, b, false);   // 第二條線只用方向, 貼齊後再放到同高度
+      const r = await requestSnap(a, b, false);   // 第二條線只用方向, 貼齊後由 finishLine 放到第一條線兩端的正對面
       if (r && r.ok) [a, b] = [r.a, r.b];
     }
     if (!finishLine(a, b)) alert('第二條線要沿著道路方向拉 (不能是水平線)');   // 幾乎水平對不到第一條線的高度
@@ -461,12 +479,12 @@ function drawRect(s) {
   const fmt = v => v == null ? '?' : +v.toFixed(2);
   rows.forEach((r, i) => marker(r.px, r.py, i === selected ? '#ffb000' : '#e33', `${i + 1} (${fmt(r.x)}, ${fmt(r.y)})`));
 }
-// 找到的虛線端點: 空心小圓 = 可以吸的位置, 實心黃點 = 第一條線吸住的端點
+// 只畫第一條線兩端吸住的虛線端點 (實心黃點); 找到但沒用到的端點不畫
 function drawDashes(s) {
-  dashEnds.forEach(d => {
-    ctx.beginPath(); ctx.arc(d.p[0], d.p[1], (d.used ? 5 : 4) * s, 0, Math.PI * 2);
-    if (d.used) { ctx.fillStyle = '#ffd400'; ctx.fill(); }
-    ctx.lineWidth = 2 * s; ctx.strokeStyle = d.used ? '#000' : '#ffd400'; ctx.stroke();
+  dashEnds.filter(d => d.used).forEach(d => {
+    ctx.beginPath(); ctx.arc(d.p[0], d.p[1], 5 * s, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd400'; ctx.fill();
+    ctx.lineWidth = 2 * s; ctx.strokeStyle = '#000'; ctx.stroke();
   });
 }
 // 放大鏡: 拖動或選中角點時, 在旁邊放大顯示原圖 (不含畫上去的線)
@@ -522,38 +540,61 @@ function draw() {
 }
 
 // ---------- 標定紀錄 ----------
-function bindRecordButtons() {
-  document.querySelectorAll('[data-default]').forEach(b => b.onclick = async () => {
-    try {
-      const res = await fetch('/api/calibration/default', {method: 'POST', body: new URLSearchParams({name: b.dataset.default})});
-      const data = res.ok ? await res.json() : {};
-      if (data.saved) refreshRecords(); else alert('設定失敗');
-    } catch (e) { alert('設定失敗, 連不到伺服器'); }
-  });
-  document.querySelectorAll('[data-delete]').forEach(b => b.onclick = async () => {
+function recordRow(c, current) {
+  const errs = (c.tests || []).filter(t => t.error_pct != null).map(t => Math.abs(t.error_pct));
+  const enc = encodeURIComponent(c.name);
+  return html`
+    <tr class="${c.name === current ? 'is-current' : ''}">
+      <td><a href="api/calibrations/${enc}" target="_blank" title="檢視完整資料 (JSON)">${c.name}</a></td>
+      <td>${c.created_at || '–'}</td><td>${c.source || '–'}</td>
+      <td>${c.rect ? `${+c.rect.w} × ${+c.rect.l} m` : '–'}</td>
+      <td>${c.note || ''}</td>
+      <td class="num">${c.image_points ? c.image_points.length : '–'}</td>
+      <td class="num">${c.rms_m != null ? c.rms_m.toFixed(3) + ' m' : '–'}</td>
+      <td class="num">${(c.tests || []).length}</td>
+      <td class="num">${errs.length ? (errs.reduce((a, b) => a + b, 0) / errs.length).toFixed(1) + '%' : '–'}</td>
+      <td class="num">${c.runs}</td>
+      <td class="btn-row" style="flex-wrap:nowrap">
+        ${c.image ? html`<a class="btn" href="calibration.html?open=${enc}">開啟測試</a>` : ''}
+        <button type="button" data-default="${c.name}">設為預設</button>
+        <button type="button" class="danger" data-delete="${c.name}">刪除</button>
+      </td>
+    </tr>`;
+}
+// 存好矩陣 / 測試後重抓標定紀錄 (不整頁重新整理, 測試中的狀態不會不見)
+async function refreshRecords() {
+  if (calib) history.replaceState(null, '', 'calibration.html?open=' + encodeURIComponent(calib.name));
+  let data;
+  try { data = await api('api/calibrations'); } catch (e) { return; /* 抓不到就算了, 手動重新整理也看得到 */ }
+  setHtml($('records-body'), data.calibrations.length ? data.calibrations.map(c => recordRow(c, data.current))
+    : html`<tr><td colspan="11" class="muted">還沒有標定紀錄</td></tr>`);
+  return data;
+}
+$('records-body').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.default) {
+    try { await api('api/calibrations/default', {method: 'POST', json: {name: b.dataset.default}}); }
+    catch (err) { return alert('設定失敗: ' + err.message); }
+    refreshRecords();
+  } else if (b.dataset.delete) {
     const name = b.dataset.delete;
     if (!confirm(`確定刪除標定「${name}」和參考圖?刪除後無法復原。\n如果它是目前的預設標定,建立實驗會改用最新的一筆。`)) return;
-    try {
-      const res = await fetch(`/api/calibration/${encodeURIComponent(name)}`, {method: 'DELETE'});
-      if (!res.ok) return alert((await res.json().catch(() => ({}))).error || '刪除失敗');
-    } catch (e) { return alert('刪除失敗, 連不到伺服器'); }
-    if (calib && calib.name === name) { location.href = '/calibration'; return; }   // 正在測試的那筆被刪了
+    try { await api(`api/calibrations/${encodeURIComponent(name)}`, {method: 'DELETE'}); }
+    catch (err) { return alert('刪除失敗: ' + err.message); }
+    if (calib && calib.name === name) { location.href = 'calibration.html'; return; }   // 正在測試的那筆被刪了
     refreshRecords();
-  });
-}
-bindRecordButtons();
-// 存好矩陣 / 測試後, 在背景重抓下方的標定紀錄換上去 (不整頁重新整理, 測試中的狀態不會不見)
-async function refreshRecords() {
-  if (calib) history.replaceState(null, '', '/calibration?open=' + encodeURIComponent(calib.name));
-  try {
-    const html = await (await fetch('/calibration')).text();
-    const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('calib-records');
-    if (fresh) { $('calib-records').replaceWith(fresh); bindRecordButtons(); }
-  } catch (e) { /* 抓不到就算了, 手動重新整理也看得到 */ }
-}
-if (OPEN_NAME) {
-  fetch(`/api/calibration/${encodeURIComponent(OPEN_NAME)}`).then(r => r.json()).then(async data => {
-    await loadImage(`/calibration/image/${encodeURIComponent(data.name)}`, data.source);
-    calib = data; startTest();
-  }).catch(() => alert('開啟標定紀錄失敗'));
-}
+  }
+});
+
+start(async () => {
+  const data = await refreshRecords();
+  if (data) data.videos.forEach(v => $('src-video').add(new Option(v, v)));
+  if (OPEN_NAME) {
+    try {
+      const c = await api(`api/calibrations/${encodeURIComponent(OPEN_NAME)}`);
+      await loadImage(`api/calibrations/${encodeURIComponent(c.name)}/image`, c.source);
+      calib = c; startTest();
+    } catch (e) { alert('開啟標定紀錄失敗: ' + e.message); }
+  }
+});

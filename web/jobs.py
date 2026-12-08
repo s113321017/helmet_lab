@@ -79,6 +79,7 @@ def _worker():
 
 
 def start_worker():
+    """web/main.py 啟動時呼叫一次 (uvicorn 只能開一個 worker, 否則會有好幾個執行緒搶 GPU)"""
     # 伺服器上次被關掉時還在跑的實驗標成失敗,還在排隊的重新排入
     for exp in reversed(db.list_experiments()):
         if exp["status"] == "running":

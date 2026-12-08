@@ -17,6 +17,7 @@ weights/
 
 # 資料集、影片、訓練與實驗輸出
 AI city Challenge.v1i.yolov8/
+AI city Challenge.job2.yolov8/
 datasets/
 runs/
 data/

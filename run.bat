@@ -1,5 +1,5 @@
 @echo off
-rem Start PostgreSQL + the web experiment platform. Paths come from .env in the project root.
+rem Start PostgreSQL + the web experiment platform (FastAPI, port from .env, default 7777). Paths come from .env in the project root.
 cd /d "%~dp0"
 
 rem Load KEY=VALUE lines from .env (lines starting with # are skipped)

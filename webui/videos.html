@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>影片與真值 · 違規偵測實驗平台</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/common.js"></script>
+</head>
+<body data-page="videos.html">
+<main>
+<section class="panel">
+  <h2>上傳影片</h2>
+  <form id="upload-form" class="btn-row">
+    <input type="file" name="file" accept="video/*" required>
+    <button class="primary" id="upload-btn">上傳到 test_videos/</button>
+  </form>
+  <div class="upload-progress" id="upload-progress" hidden>
+    <div class="upload-track"><div id="upload-bar"></div></div>
+    <span class="muted small" id="upload-text"></span>
+  </div>
+</section>
+
+<section class="panel" id="gt-panel" hidden>
+  <h2>標註違規畫面 <span class="muted" id="gt-video-name"></span></h2>
+  <p class="muted small">
+    點影片播放、再點一次暫停 (也可以按空白鍵);暫停後在畫面上拖曳框出違規的人或車,選違規類型後按「擷取畫面」。
+    ← → 一次移動一幀。實驗執行時會比對這個時間、這個位置偵測到什麼,沒抓到就算漏報。
+  </p>
+  <div class="gt-layout">
+    <div class="gt-stage">
+      <video id="gt-video" playsinline muted preload="auto"></video>
+      <canvas id="gt-canvas"></canvas>
+    </div>
+    <div class="gt-side">
+      <div class="gt-time" id="gt-time">0.00 秒</div>
+      <label for="gt-type" class="small muted">違規類型</label>
+      <select id="gt-type"></select>
+      <button type="button" class="primary" id="gt-capture">📸 擷取畫面</button>
+      <button type="button" id="gt-clear">清除框</button>
+      <div class="small" id="gt-msg"></div>
+    </div>
+  </div>
+  <input type="range" id="gt-seek" min="0" step="0.01" value="0" style="width:100%; margin-top:8px">
+  <h3 style="margin-top:14px">已標註 (<span id="gt-count">0</span>)</h3>
+  <div class="gt-list" id="gt-list"></div>
+</section>
+
+<section class="panel">
+  <h2>影片與真值</h2>
+  <p class="muted small">
+    自己看影片數出每種違規實際有幾台車,填進來後實驗就能算 Recall (抓到的正確違規 / 實際違規數)。
+    不適用的類型留空 (例如這支影片不是禁行路段)。點預覽或「標註畫面」可以逐一框出違規的畫面。
+  </p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr id="video-head"></tr></thead>
+    <tbody id="video-body"><tr><td class="loading">載入中…</td></tr></tbody>
+  </table>
+  </div>
+</section>
+</main>
+<script src="js/videos.js"></script>
+</body>
+</html>

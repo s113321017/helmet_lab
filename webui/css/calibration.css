@@ -1,4 +1,4 @@
-/* 相機標定頁 (templates/calibration.html) 專用樣式 */
+/* 相機標定頁 (calibration.html) 專用樣式 */
 .calib-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
 @media (max-width: 1000px) { .calib-grid { grid-template-columns: minmax(0, 1fr); } }
 .canvas-wrap { position: relative; background: #000; border-radius: 6px; overflow: hidden; min-height: 120px; }

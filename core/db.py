@@ -15,7 +15,7 @@ PostgreSQL 資料庫: 每次實驗的參數、結果、違規紀錄、人工標�
     img      從影片切出的單人裁切圖 + 人工真值 gt_ans
     ri       run 對 img 的預測; 多存 vid 用複合外鍵保證 run 和 img 是同一支影片
 
-對外函式回傳的欄位名稱維持舊版 (experiments / violations / tracks) 的命名, app.py 和網頁模板不用改。
+對外函式回傳的欄位名稱維持舊版 (experiments / violations / tracks) 的命名, web/ 的 API 和網頁不用改。
 舊版資料表還在的話, init_db() 會自動把資料搬進新表 (舊表保留不刪)。
 calib 表第一次建立時, 會把 data/homography/*.json 和 configs/homography_matrix.json 搬進來 (檔案保留不刪)。
 """
@@ -139,6 +139,8 @@ ALTER TABLE run ADD COLUMN IF NOT EXISTS calid INTEGER REFERENCES calib(calid); 
 CREATE INDEX IF NOT EXISTS idx_run_bid ON run(bid);
 CREATE INDEX IF NOT EXISTS idx_record_track ON record(track_id);
 CREATE INDEX IF NOT EXISTS idx_img_vid ON img(vid);
+-- 舊版 Google 登入用的帳號表, 改成密碼登入後不用了
+DROP TABLE IF EXISTS member;
 """
 
 # 舊版資料表 → 新表; 保留原本的實驗編號 / 違規編號, data/experiments/<id> 和網址都不用改
@@ -190,7 +192,7 @@ SELECT setval(pg_get_serial_sequence('run', 'run_id'), GREATEST((SELECT MAX(run_
 SELECT setval(pg_get_serial_sequence('record', 'rid'), GREATEST((SELECT MAX(rid) FROM record), 1));
 """
 
-# 回傳舊版欄位名稱, app.py / 網頁模板不用改
+# 回傳舊版欄位名稱, web/ 的 API 和網頁不用改
 _RUN_SELECT = """
 SELECT r.run_id AS id, r.name, b.name AS batch, v.path AS video, v.fps, m.weights AS model,
        r.params || jsonb_build_object('calib', COALESCE(cal.name, '')) AS params, r.calid, r.status, r.progress, r.created_at, r.started_at, r.finished_at,

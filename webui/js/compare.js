@@ -1,108 +1,7 @@
-{% extends "base.html" %}
-{% block title %}比較實驗{% endblock %}
-{% block content %}
-<style>
-  .viz {
-    --s0:#2a78d6; --s1:#eb6834; --s2:#1baf7a; --s3:#eda100; --s4:#e87ba4; --s5:#008300; --s6:#6250d6; --s7:#e34948;
-  }
-  @media (prefers-color-scheme: dark) {
-    .viz { --s0:#3987e5; --s1:#d95926; --s2:#199e70; --s3:#c98500; --s4:#d55181; --s5:#008300; --s6:#9085e9; --s7:#e66767; }
-  }
-  .viz-tabs { margin-bottom: 12px; }
-  .viz-tabs button[aria-selected=true] { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .viz-title { margin: 4px 0 8px; font-size: 15px; }
-  .viz-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
-  .viz-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-  #viz-chart svg { display: block; width: 100%; height: auto; }
-  #viz-chart text { fill: var(--muted); font-size: 12px; }
-  #viz-chart text.val { fill: var(--text); font-weight: 600; }
-  #viz-chart .grid { stroke: var(--border); stroke-width: 1; }
-  #viz-chart .bar { transition: opacity .1s; }
-  #viz-chart.has-hover .bar { opacity: .45; }
-  #viz-chart.has-hover .bar.on { opacity: 1; }
-  #viz-chart .hit { fill: transparent; cursor: default; }
-  #viz-chart .hit:focus { outline: none; stroke: var(--accent); stroke-width: 2; }
-  .s0{fill:var(--s0)} .s1{fill:var(--s1)} .s2{fill:var(--s2)} .s3{fill:var(--s3)} .s4{fill:var(--s4)} .s5{fill:var(--s5)} .s6{fill:var(--s6)} .s7{fill:var(--s7)}
-  i.s0{background:var(--s0)} i.s1{background:var(--s1)} i.s2{background:var(--s2)} i.s3{background:var(--s3)} i.s4{background:var(--s4)} i.s5{background:var(--s5)} i.s6{background:var(--s6)} i.s7{background:var(--s7)}
-  .viz-tip { position: fixed; z-index: 50; pointer-events: none; background: var(--panel); color: var(--text);
-             border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
-             box-shadow: 0 4px 14px rgba(0,0,0,.18); max-width: 320px; }
-  .viz-tip .t { font-weight: 600; margin-bottom: 2px; }
-  .viz-tip .sub { color: var(--muted); margin-bottom: 4px; }
-  .viz-tip .row { display: flex; align-items: center; gap: 8px; }
-  .viz-tip .key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
-  .viz-tip .row b { font-size: 13px; }
-  .viz-tip .row span { color: var(--muted); }
-  .viz-table, .viz-plates { margin-top: 10px; }
-  .viz-plates { max-height: 340px; overflow: auto; }
-</style>
-<section class="panel">
-  <div class="btn-row" style="justify-content:space-between; margin-bottom:12px">
-    <h2 style="margin:0">比較實驗 ({{ rows|length }})</h2>
-    {% if rows %}<a class="btn" href="{{ url_for('export_compare', ids=ids) }}">匯出這張表 CSV</a>{% endif %}
-  </div>
-  {% if not rows %}
-    <p class="muted">到「實驗」頁勾選要比較的實驗按「比較選取」,或點實驗的批次連結。</p>
-  {% else %}
-  <div class="viz" id="viz">
-    <div class="btn-row viz-tabs" role="tablist" id="viz-tabs">
-      <button type="button" role="tab" data-view="violations" aria-selected="true">違規選項</button>
-      <button type="button" role="tab" data-view="plate" aria-selected="false">車牌號碼</button>
-      <button type="button" role="tab" data-view="maxspeed" aria-selected="false">最快車速</button>
-      <button type="button" role="tab" data-view="avgspeed" aria-selected="false">平均車速</button>
-    </div>
-    <h3 id="viz-title" class="viz-title"></h3>
-    <div id="viz-legend" class="viz-legend"></div>
-    <div id="viz-chart"></div>
-    <div id="viz-empty" class="muted" hidden></div>
-    <details class="viz-table"><summary>資料表</summary><div class="table-wrap" id="viz-table"></div></details>
-    <div id="viz-plates" class="table-wrap viz-plates" hidden></div>
-  </div>
-  <div id="viz-tip" class="viz-tip" hidden></div>
-  <h3 class="viz-title" style="margin-top:22px">指標總表</h3>
-  <p class="muted small">只列出這些實驗之間有差異的參數{% if not diff_keys %} (這些實驗參數完全相同){% endif %}。P = Precision、R = Recall,都需要先在實驗頁標註。</p>
-  <div class="table-wrap">
-  <table>
-    <thead>
-      <tr>
-        <th rowspan="2">#</th><th rowspan="2">名稱</th><th rowspan="2">影片</th><th rowspan="2">狀態</th>
-        {% for k in diff_keys %}<th rowspan="2" class="changed">{{ k }}</th>{% endfor %}
-        {% for vt, vt_name in VIOLATION_TYPES.items() %}<th colspan="4" style="text-align:center">{{ vt_name }}</th>{% endfor %}
-        <th colspan="2" style="text-align:center">車牌</th>
-        <th rowspan="2" class="num">標註畫面<br>抓到率</th>
-        <th rowspan="2" class="num">ms/幀</th>
-      </tr>
-      <tr>
-        {% for vt in VIOLATION_TYPES %}<th class="num">偵測</th><th class="num">未標</th><th class="num">P</th><th class="num">R</th>{% endfor %}
-        <th class="num">完全正確</th><th class="num">字元</th>
-      </tr>
-    </thead>
-    <tbody>
-    {% for e, m in rows %}
-      <tr>
-        <td><a href="{{ url_for('experiment_detail', exp_id=e.id) }}">{{ e.id }}</a></td>
-        <td>{{ e.name }}</td><td>{{ e.video }}</td>
-        <td><span class="status {{ e.status }}">{{ STATUS_TEXT.get(e.status, e.status) }}</span></td>
-        {% for k in diff_keys %}<td>{{ e.params.get(k) }}</td>{% endfor %}
-        {% for vt in VIOLATION_TYPES %}{% set t = m.per_type[vt] %}
-          <td class="num">{{ t.detected }}</td><td class="num muted">{{ t.unlabeled }}</td>
-          <td class="num">{{ t.precision|pct }}</td><td class="num">{{ t.recall|pct }}</td>
-        {% endfor %}
-        <td class="num">{{ m.plate.fixed_acc|pct }}</td><td class="num">{{ m.plate.char_acc|pct }}</td>
-        <td class="num" title="{{ m.img.hit }} / {{ m.img.judged }}">{{ m.img.hit_rate|pct }}</td>
-        <td class="num">{{ e.avg_ms_per_frame|fmt }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% endif %}
-</section>
-{% endblock %}
-{% block scripts %}
-<script>
-const EXPS = {{ chart|tojson }};
-const TYPES = {{ chart_types|tojson }};
+// 比較頁 (compare.html?ids=1,2 或 ?batch=批次名稱): 圖表 (違規數、車牌、車速) + 指標總表
+// 圖表資料由 GET /api/compare 算好 (chart), 這裡只負責畫
+let EXPS = [];    // 每個實驗的圖表資料
+let TYPES = [];   // [{key, name}] 違規類型
 const SVGNS = 'http://www.w3.org/2000/svg';
 const VIEWS = {
   violations: {title: '各違規類型偵測數 (台)',
@@ -243,6 +142,55 @@ document.querySelectorAll('#viz-tabs button').forEach(b => b.addEventListener('c
 }));
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => renderChart(current), 150); });
-if (EXPS.length) renderChart(current);
-</script>
-{% endblock %}
+
+// ---------- 指標總表 ----------
+function renderSummary(data, violationTypes) {
+  const keys = Object.keys(violationTypes);
+  setHtml($('cmp-note'), html`只列出這些實驗之間有差異的參數${data.diff_keys.length ? '' : ' (這些實驗參數完全相同)'}。P = Precision、R = Recall,都需要先在實驗頁標註。`);
+  setHtml($('cmp-table'), html`
+    <thead>
+      <tr>
+        <th rowspan="2">#</th><th rowspan="2">名稱</th><th rowspan="2">影片</th><th rowspan="2">狀態</th>
+        ${data.diff_keys.map(k => html`<th rowspan="2" class="changed">${k}</th>`)}
+        ${Object.values(violationTypes).map(name => html`<th colspan="4" style="text-align:center">${name}</th>`)}
+        <th colspan="2" style="text-align:center">車牌</th>
+        <th rowspan="2" class="num">標註畫面<br>抓到率</th>
+        <th rowspan="2" class="num">ms/幀</th>
+      </tr>
+      <tr>
+        ${keys.map(() => html`<th class="num">偵測</th><th class="num">未標</th><th class="num">P</th><th class="num">R</th>`)}
+        <th class="num">完全正確</th><th class="num">字元</th>
+      </tr>
+    </thead>
+    <tbody>${data.rows.map(({exp: e, metrics: m}) => html`
+      <tr>
+        <td><a href="experiment.html?id=${e.id}">${e.id}</a></td>
+        <td>${e.name}</td><td>${e.video}</td>
+        <td><span class="status ${e.status}">${e.status_text}</span></td>
+        ${data.diff_keys.map(k => html`<td>${paramText(e.params[k])}</td>`)}
+        ${keys.map(vt => { const t = m.per_type[vt]; return html`
+          <td class="num">${t.detected}</td><td class="num muted">${t.unlabeled}</td>
+          <td class="num">${pct(t.precision)}</td><td class="num">${pct(t.recall)}</td>`; })}
+        <td class="num">${pct(m.plate.fixed_acc)}</td><td class="num">${pct(m.plate.char_acc)}</td>
+        <td class="num" title="${m.img.hit} / ${m.img.judged}">${pct(m.img.hit_rate)}</td>
+        <td class="num">${fmt(e.avg_ms_per_frame)}</td>
+      </tr>`)}</tbody>`);
+}
+function paramText(v) {
+  if (v === undefined || v === null) return '–';
+  if (typeof v === 'boolean') return v ? 'True' : 'False';
+  return String(v);
+}
+
+start(async ({meta}) => {
+  const data = await api('api/compare' + location.search);
+  $('cmp-title').textContent = `比較實驗 (${data.rows.length})`;
+  if (!data.rows.length) { $('cmp-empty').hidden = false; return; }
+  $('cmp-export').href = 'api/export/compare.csv?ids=' + data.ids;
+  $('cmp-export').hidden = false;
+  EXPS = data.chart;
+  TYPES = Object.entries(meta.violation_types).map(([key, name]) => ({key, name}));
+  $('cmp-content').hidden = false;
+  renderSummary(data, meta.violation_types);
+  renderChart(current);
+});

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>實驗 · 違規偵測實驗平台</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/common.js"></script>
+</head>
+<body data-page="experiments.html">
+<main>
+<!-- data-live 的區塊: 執行中會在背景重抓資料換新 (捲動位置、篩選條件、展開的區塊都保留) -->
+<section class="panel" id="live-head" data-live><div class="loading">載入中…</div></section>
+<section class="panel" id="live-metrics" data-live hidden></section>
+
+<section class="panel" id="live-violations" hidden>
+  <div class="btn-row" style="justify-content:space-between; margin-bottom:10px">
+    <h2 style="margin:0" id="vio-title">違規紀錄</h2>
+    <div class="btn-row">
+      <select id="f-type" style="width:auto"><option value="">全部類型</option></select>
+      <select id="f-label" style="width:auto"><option value="">全部標註</option><option value="none">未標註</option></select>
+    </div>
+  </div>
+  <div class="table-wrap">
+  <table id="vio-table">
+    <thead><tr><th>截圖</th><th>類型</th><th class="num">時間(秒)</th><th class="num">Track</th><th class="num">偵測信心</th>
+      <th>車牌 (原始 → 修正)</th><th class="num">OCR 信心</th><th>狀態</th><th class="num">車速</th>
+      <th>標註</th><th>正確車牌</th><th>備註</th></tr></thead>
+    <tbody id="vio-body"></tbody>
+  </table>
+  </div>
+  <div class="small muted" style="margin-top:8px">
+    正確 = 真的違規 · 誤報 = 不是違規 (或偵測錯人/車) · 重複 = 同一台車被追蹤斷掉又算一次。Precision = 正確 / (正確+誤報+重複)
+  </div>
+</section>
+
+<section class="panel" id="live-gt" data-live hidden></section>
+
+<div class="two-col" id="info" hidden>
+  <section class="panel">
+    <h2>參數 <span class="muted small">(黃底 = 跟預設值不同)</span></h2>
+    <table class="kv" id="params"></table>
+  </section>
+  <section class="panel">
+    <h2>名稱與筆記</h2>
+    <form id="notes-form">
+      <input type="text" name="name" id="notes-name" maxlength="100" style="margin-bottom:8px">
+      <textarea name="notes" id="notes-text" rows="6" placeholder="這次實驗的觀察、要改進的地方..."></textarea>
+      <button style="margin-top:8px">儲存</button>
+    </form>
+    <div id="output-video"></div>
+  </section>
+</div>
+
+<section class="panel" id="live-tracks" data-live hidden></section>
+<section class="panel" id="live-log" data-live hidden></section>
+</main>
+<script src="js/experiment.js"></script>
+</body>
+</html>

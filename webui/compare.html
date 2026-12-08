@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>比較實驗 · 違規偵測實驗平台</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/compare.css">
+  <script src="js/common.js"></script>
+</head>
+<body data-page="compare.html">
+<main>
+<section class="panel">
+  <div class="btn-row" style="justify-content:space-between; margin-bottom:12px">
+    <h2 style="margin:0" id="cmp-title">比較實驗</h2>
+    <a class="btn" id="cmp-export" hidden>匯出這張表 CSV</a>
+  </div>
+  <p class="muted" id="cmp-empty" hidden>到「實驗紀錄」頁勾選要比較的實驗按「比較選取」,或點實驗的批次連結。</p>
+  <div id="cmp-content" hidden>
+    <div class="viz" id="viz">
+      <div class="btn-row viz-tabs" role="tablist" id="viz-tabs">
+        <button type="button" role="tab" data-view="violations" aria-selected="true">違規選項</button>
+        <button type="button" role="tab" data-view="plate" aria-selected="false">車牌號碼</button>
+        <button type="button" role="tab" data-view="maxspeed" aria-selected="false">最快車速</button>
+        <button type="button" role="tab" data-view="avgspeed" aria-selected="false">平均車速</button>
+      </div>
+      <h3 id="viz-title" class="viz-title"></h3>
+      <div id="viz-legend" class="viz-legend"></div>
+      <div id="viz-chart"></div>
+      <div id="viz-empty" class="muted" hidden></div>
+      <details class="viz-table"><summary>資料表</summary><div class="table-wrap" id="viz-table"></div></details>
+      <div id="viz-plates" class="table-wrap viz-plates" hidden></div>
+    </div>
+    <div id="viz-tip" class="viz-tip" hidden></div>
+    <h3 class="viz-title" style="margin-top:22px">指標總表</h3>
+    <p class="muted small" id="cmp-note"></p>
+    <div class="table-wrap"><table id="cmp-table"></table></div>
+  </div>
+</section>
+</main>
+<script src="js/compare.js"></script>
+</body>
+</html>

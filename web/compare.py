@@ -1,16 +1,17 @@
 """
-比較多個實驗 (參數差異、指標、圖表) + CSV 匯出
+比較多個實驗 (參數差異、指標、圖表資料) + CSV 匯出; 用 ?ids=1,2 / ?id=1&id=2 / ?batch=批次名稱 選實驗
 """
 
 import json
 
-from flask import render_template
+from fastapi import APIRouter, Request
 
 from core import db
 from core.pipeline import DEFAULT_PARAMS, VIOLATION_TYPES, plate_status
 
-from . import app
-from .common import selected_experiments, csv_response
+from .common import STATUS_TEXT, selected_experiments, csv_response
+
+router = APIRouter(tags=["compare"])
 
 FIXED_PARAMS = {"no_helmet_class", "motorbike_class", "tracker"}   # 固定不變的參數, CSV 匯出不放
 EXPORT_PARAM_KEYS = [k for k in DEFAULT_PARAMS if k not in FIXED_PARAMS]
@@ -52,20 +53,23 @@ def chart_data(rows, diff_keys):
     return out
 
 
-@app.route("/compare")
-def compare():
-    exps = selected_experiments()
+@router.get("/compare")
+def compare(request: Request):
+    exps = selected_experiments(request)
     rows = [(e, db.compute_metrics(e)) for e in exps]
     diff_keys = params_diff_keys(exps)
-    return render_template("compare.html", rows=rows, diff_keys=diff_keys,
-                           ids=",".join(str(e["id"]) for e in exps),
-                           chart=chart_data(rows, diff_keys),
-                           chart_types=[{"key": k, "name": n} for k, n in VIOLATION_TYPES.items()])
+    return {
+        "rows": [{"exp": {k: e[k] for k in ("id", "name", "video", "status", "params", "avg_ms_per_frame")}
+                          | {"status_text": STATUS_TEXT.get(e["status"], e["status"])},
+                  "metrics": m} for e, m in rows],
+        "diff_keys": diff_keys, "ids": ",".join(str(e["id"]) for e in exps),
+        "chart": chart_data(rows, diff_keys),
+    }
 
 
 # ===== CSV 匯出 (舊的實驗在前) =====
-@app.route("/export/violations.csv")
-def export_violations():
+@router.get("/export/violations.csv")
+def export_violations(request: Request):
     headers = (["experiment_id", "experiment_name", "batch", "video"] + PARAM_HEADERS
                + ["time_sec", "frame_idx", "violation_type", "track_id", "det_conf", "plate_text_raw",
                   "plate_text_fixed", "plate_conf", "speed_kmh", "status", "warnings",
@@ -75,17 +79,17 @@ def export_violations():
                v["plate_raw"], v["plate_fixed"], v["plate_conf"], v["speed_kmh"],
                plate_status(v["is_clean"], v["plate_conf"]), v["warnings"],
                v["label"], v["plate_gt"], v["note"]]
-            for e in reversed(selected_experiments(default_all=True)) for v in db.list_violations(e["id"])]
+            for e in reversed(selected_experiments(request, default_all=True)) for v in db.list_violations(e["id"])]
     return csv_response("violations.csv", headers, rows)
 
 
-@app.route("/export/tracks.csv")
-def export_tracks():
+@router.get("/export/tracks.csv")
+def export_tracks(request: Request):
     headers = ["experiment_id", "experiment_name", "video", "track_id", "class_name", "first_sec", "last_sec",
                "frames", "avg_speed_kmh", "max_speed_kmh"]
     rows = [[e["id"], e["name"], e["video"], t["track_id"], t["class_name"], t["first_sec"],
              t["last_sec"], t["frames"], t["avg_speed_kmh"], t["max_speed_kmh"]]
-            for e in reversed(selected_experiments(default_all=True)) for t in db.list_tracks(e["id"])]
+            for e in reversed(selected_experiments(request, default_all=True)) for t in db.list_tracks(e["id"])]
     return csv_response("tracks.csv", headers, rows)
 
 
@@ -95,13 +99,13 @@ IMG_KEYS = ["judged", "hit", "detected", "missed", "hit_rate"]
 TIMING_KEYS = ["processed_frames", "elapsed_sec", "avg_ms_per_frame", "avg_track_ms", "avg_plate_ms", "avg_ocr_ms"]
 
 
-@app.route("/export/compare.csv")
-def export_compare():
+@router.get("/export/compare.csv")
+def export_compare(request: Request):
     headers = (["experiment_id", "name", "batch", "video", "status"] + PARAM_HEADERS
                + [f"{vt}_{m}" for vt in VIOLATION_TYPES for m in METRIC_KEYS]
                + [f"plate_{m}" for m in PLATE_KEYS] + [f"img_{m}" for m in IMG_KEYS] + TIMING_KEYS)
     rows = []
-    for e in reversed(selected_experiments()):
+    for e in reversed(selected_experiments(request)):
         m = db.compute_metrics(e)
         rows.append([e["id"], e["name"], e["batch"], e["video"], e["status"]] + export_params(e)
                     + [m["per_type"][vt][k] for vt in VIOLATION_TYPES for k in METRIC_KEYS]

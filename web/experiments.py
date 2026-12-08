@@ -1,5 +1,5 @@
 """
-實驗: 建立 (含參數掃描)、實驗紀錄列表、檢視、停止、重跑、刪除, 違規紀錄的人工標註
+實驗 API: 建立 (含參數掃描)、列表、檢視、停止、重跑、刪除, 違規紀錄的人工標註, 實驗輸出的檔案
 """
 
 import os
@@ -7,15 +7,19 @@ import shutil
 import itertools
 from datetime import datetime
 
-from flask import render_template, request, redirect, url_for, jsonify, flash, send_from_directory
+from fastapi import APIRouter, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 
 from core import db
 from core.pipeline import DEFAULT_PARAMS, PARAM_SPECS, normalize_params, plate_status
 
-from . import app, jobs
-from .common import STATUS_TEXT, list_videos, get_experiment_or_404, selected_ids
+from . import jobs
+from .common import STATUS_TEXT, ApiError, list_videos, get_experiment_or_404, selected_ids, file_in
 from .settings import FILE_KEYS, MULTI_KEYS, load_file_settings, save_file_setting, model_choices
 from .calibration import current_calib_name
+
+router = APIRouter(tags=["experiments"])
 
 MAX_EXPERIMENTS_PER_SUBMIT = 100
 MAX_NAME_LEN = 100
@@ -23,7 +27,7 @@ MAX_NAME_LEN = 100
 
 def parse_param_form(form):
     """
-    讀網頁表單的參數。回傳 (固定參數, 掃描參數 {key: [值...]})
+    讀網頁表單的參數 (FormData, 跟 HTML 表單送出的格式一樣)。回傳 (固定參數, 掃描參數 {key: [值...]})
     int / float 欄位輸入逗號分隔的多個值就會變成掃描參數; 安全帽模型可以選多個檔案。
     """
     fixed, sweep = {}, {}
@@ -35,7 +39,7 @@ def parse_param_form(form):
             # 測速沒開就用不到相機標定, 不檢查也不存
             fixed[key] = form.get(key, "").strip() if "speed_enabled" in form else ""
             if "speed_enabled" in form and not db.calibration_exists(fixed[key]):
-                raise ValueError("啟用測速需要選一個相機標定 (到「相機標定」頁建立)")
+                raise ApiError("啟用測速需要選一個相機標定 (到「相機標定」頁建立)")
             continue
         raws = [s.strip() for s in (form.getlist(key) if key in MULTI_KEYS else [form.get(key, "")])]
         raws = list(dict.fromkeys(r for r in raws if r))   # 去掉空白和重複的
@@ -47,16 +51,16 @@ def parse_param_form(form):
             try:
                 values = [conv(s.strip()) for s in raws[0].split(",") if s.strip()]
             except ValueError:
-                raise ValueError(f"「{label}」的值無法解析: {raws[0]}")
+                raise ApiError(f"「{label}」的值無法解析: {raws[0]}")
         else:
             values = raws
             ext = FILE_KEYS.get(key)
             if ext:
                 for r in raws:
                     if not r.lower().endswith(ext):
-                        raise ValueError(f"「{label}」只能選 {ext} 檔: {r}")
+                        raise ApiError(f"「{label}」只能選 {ext} 檔: {r}")
                     if not os.path.isfile(r):
-                        raise ValueError(f"「{label}」找不到檔案: {r}")
+                        raise ApiError(f"「{label}」找不到檔案: {r}")
         if len(values) > 1:
             sweep[key] = values
         else:
@@ -74,39 +78,33 @@ def sweep_label(key, value):
     return value
 
 
-@app.route("/")
-def index():
+def summary(e, counts):
+    """列表和輪詢用的實驗摘要"""
+    return {"id": e["id"], "name": e["name"], "batch": e["batch"], "video": e["video"], "status": e["status"],
+            "status_text": STATUS_TEXT.get(e["status"], e["status"]), "progress": e["progress"] or 0,
+            "counts": counts.get(e["id"], {}), "elapsed_sec": e["elapsed_sec"], "error": e["error"],
+            "created_at": e["created_at"]}
+
+
+# ===== 建立實驗 =====
+@router.get("/form")
+def form_data(from_id: int | None = Query(None, alias="from")):
+    """建立實驗頁的表單資料; ?from=<實驗編號> 用那個實驗的參數當預設值"""
     prefill = {**DEFAULT_PARAMS, **load_file_settings(), "calib": current_calib_name()}
     prefill_videos = []
-    src = request.args.get("from", type=int)
-    if src and (src_exp := db.get_experiment(src)):
-        prefill.update({k: v for k, v in src_exp["params"].items() if not (k == "calib" and not v)})
-        prefill_videos = [src_exp["video"]]
-    return render_template(
-        "index.html", videos=list_videos(), specs=PARAM_SPECS, prefill=prefill, prefill_videos=prefill_videos,
-        model_choices=model_choices(), calibrations=db.list_calibrations(),
-        file_keys=FILE_KEYS, multi_keys=MULTI_KEYS)
+    if from_id and (src := db.get_experiment(from_id)):
+        prefill.update({k: v for k, v in src["params"].items() if not (k == "calib" and not v)})
+        prefill_videos = [src["video"]]
+    return {"videos": list_videos(), "prefill": prefill, "prefill_videos": prefill_videos,
+            "model_choices": model_choices(), "file_keys": FILE_KEYS, "multi_keys": sorted(MULTI_KEYS),
+            "calibrations": [{"name": c["name"], "note": c["note"]} for c in db.list_calibrations()]}
 
 
-@app.route("/experiments")
-def experiments_page():
-    return render_template("experiments.html", experiments=db.list_experiments(), counts=db.violation_counts())
-
-
-def _back_with_error(msg):
-    flash(msg, "error")
-    return redirect(url_for("index"))
-
-
-@app.route("/experiments", methods=["POST"])
-def create_experiments():
-    videos = request.form.getlist("videos")
+def _create_experiments(form):
+    videos = form.getlist("videos")
     if not videos:
-        return _back_with_error("請至少選一支影片")
-    try:
-        fixed, sweep = parse_param_form(request.form)
-    except ValueError as e:
-        return _back_with_error(str(e))
+        raise ApiError("請至少選一支影片")
+    fixed, sweep = parse_param_form(form)
 
     for k in FILE_KEYS:
         if isinstance(fixed.get(k), str):
@@ -116,14 +114,14 @@ def create_experiments():
     combos = list(itertools.product(*sweep.values())) if sweep else [()]
     total = len(combos) * len(videos)
     if total > MAX_EXPERIMENTS_PER_SUBMIT:
-        return _back_with_error(f"一次會建立 {total} 個實驗,超過上限 {MAX_EXPERIMENTS_PER_SUBMIT},請減少掃描值")
+        raise ApiError(f"一次會建立 {total} 個實驗,超過上限 {MAX_EXPERIMENTS_PER_SUBMIT},請減少掃描值")
 
-    base_name = request.form.get("name", "").strip()
+    base_name = form.get("name", "").strip()
     if len(base_name) > MAX_NAME_LEN:
-        return _back_with_error(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
+        raise ApiError(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
     base_name = base_name or datetime.now().strftime("實驗 %m/%d %H:%M")
     # 有填批次名稱就用 (只建一個實驗也歸進去, 可以補跑到舊批次); 沒填而且建多個實驗才自動用日期時間
-    batch = request.form.get("batch", "").strip() or (datetime.now().strftime("%Y-%m-%d %H:%M") if total > 1 else None)
+    batch = form.get("batch", "").strip() or (datetime.now().strftime("%Y-%m-%d %H:%M") if total > 1 else None)
     for video in videos:
         for combo in combos:
             params = normalize_params({**fixed, **dict(zip(sweep_keys, combo))})
@@ -131,12 +129,26 @@ def create_experiments():
             if sweep_keys:
                 name += " [" + ", ".join(f"{k}={sweep_label(k, v)}" for k, v in zip(sweep_keys, combo)) + "]"
             jobs.enqueue(db.create_experiment(name, video, params, batch))
-    flash(f"已建立 {total} 個實驗,排入背景執行", "ok")
-    return redirect(url_for("experiments_page"))
+    return {"created": total, "message": f"已建立 {total} 個實驗,排入背景執行"}
 
 
-@app.route("/experiments/<int:exp_id>")
-def experiment_detail(exp_id):
+@router.post("/experiments")
+async def create_experiments(request: Request):
+    """表單直接用 FormData 送 (欄位名稱 = 參數名稱, 影片 / 安全帽模型可以有多個同名欄位)"""
+    form = await request.form()
+    return await run_in_threadpool(_create_experiments, form)
+
+
+# ===== 列表 / 檢視 =====
+@router.get("/experiments")
+def list_experiments(request: Request):
+    """全部實驗 (新的在前); ?ids=1,2 只回傳這幾個 (輪詢進度用)"""
+    counts = db.violation_counts()
+    return [summary(e, counts) for e in db.list_experiments(ids=selected_ids(request))]
+
+
+@router.get("/experiments/{exp_id}")
+def experiment_detail(exp_id: int):
     exp = get_experiment_or_404(exp_id)
     violations = db.list_violations(exp_id)
     for v in violations:
@@ -148,67 +160,80 @@ def experiment_detail(exp_id):
     if exp["log"] and os.path.exists(exp["log"]):
         with open(exp["log"], encoding="utf-8") as f:
             log_text = "".join(f.readlines()[-300:])
-    return render_template(
-        "experiment.html", exp=exp, violations=violations, tracks=db.list_tracks(exp_id),
-        metrics=db.compute_metrics(exp, violations), predictions=db.list_predictions(exp_id),
-        specs=PARAM_SPECS, defaults=DEFAULT_PARAMS, log_text=log_text)
+    exp = {k: v for k, v in exp.items() if k != "log"}   # log 是伺服器上的路徑, 不用給網頁
+    return {"exp": {**exp, "status_text": STATUS_TEXT.get(exp["status"], exp["status"])},
+            "violations": violations, "tracks": db.list_tracks(exp_id),
+            "metrics": db.compute_metrics(exp, violations), "predictions": db.list_predictions(exp_id),
+            "log_text": log_text}
 
 
-@app.route("/experiments/<int:exp_id>/stop", methods=["POST"])
-def stop_experiment(exp_id):
-    exp = db.get_experiment(exp_id)
-    if exp and exp["status"] == "queued":
+@router.get("/experiments/{exp_id}/files/{filename:path}")
+def experiment_file(exp_id: int, filename: str):
+    """實驗輸出的截圖、片段、標註影片 (data/experiments/<id>/ 底下)"""
+    return file_in(db.experiment_dir(exp_id), filename)
+
+
+# ===== 操作 =====
+@router.post("/experiments/{exp_id}/stop")
+def stop_experiment(exp_id: int):
+    exp = get_experiment_or_404(exp_id)
+    if exp["status"] == "queued":
         db.update_experiment(exp_id, status="stopped", finished_at=db.now())
-    elif exp and exp["status"] == "running":
+    elif exp["status"] == "running":
         jobs.request_stop(exp_id)
-    return redirect(request.referrer or url_for("experiments_page"))
+    return {"ok": True}
 
 
-@app.route("/experiments/<int:exp_id>/rerun", methods=["POST"])
-def rerun_experiment(exp_id):
+@router.post("/experiments/{exp_id}/rerun")
+def rerun_experiment(exp_id: int):
     exp = get_experiment_or_404(exp_id)
     new_id = db.create_experiment(exp["name"] + " (重跑)", exp["video"], exp["params"], exp["batch"])
     jobs.enqueue(new_id)
-    flash(f"已重新排入實驗 #{new_id}", "ok")
-    return redirect(url_for("experiments_page"))
+    return {"id": new_id, "message": f"已重新排入實驗 #{new_id}"}
 
 
-@app.route("/experiments/delete", methods=["POST"])
-def delete_experiments():
+class DeleteBody(BaseModel):
+    ids: list[int]
+
+
+@router.post("/experiments/delete")
+def delete_experiments(body: DeleteBody):
     deleted = 0
-    for exp_id in [int(i) for i in request.form.getlist("id")]:
+    for exp_id in body.ids:
         exp = db.get_experiment(exp_id)
         if exp is None or exp["status"] == "running":
             continue
         db.delete_experiment(exp_id)
         shutil.rmtree(db.experiment_dir(exp_id), ignore_errors=True)
         deleted += 1
-    flash(f"已刪除 {deleted} 個實驗 (執行中的不會刪除)", "ok")
-    return redirect(url_for("experiments_page"))
+    return {"deleted": deleted, "message": f"已刪除 {deleted} 個實驗 (執行中的不會刪除)"}
 
 
-@app.route("/experiments/<int:exp_id>/notes", methods=["POST"])
-def save_notes(exp_id):
-    db.update_experiment(exp_id, notes=request.form.get("notes", ""), name=request.form.get("name", ""))
-    return redirect(url_for("experiment_detail", exp_id=exp_id))
+class NotesBody(BaseModel):
+    name: str = ""
+    notes: str = ""
 
 
-@app.route("/files/<int:exp_id>/<path:filename>")
-def experiment_file(exp_id, filename):
-    return send_from_directory(db.experiment_dir(exp_id), filename)
+@router.post("/experiments/{exp_id}/notes")
+def save_notes(exp_id: int, body: NotesBody):
+    get_experiment_or_404(exp_id)
+    if len(body.name) > MAX_NAME_LEN:
+        raise ApiError(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
+    db.update_experiment(exp_id, notes=body.notes, name=body.name)
+    return {"ok": True}
 
 
-@app.route("/api/experiments")
-def api_experiments():
-    counts = db.violation_counts()
-    return jsonify([{
-        "id": e["id"], "status": e["status"], "status_text": STATUS_TEXT.get(e["status"], e["status"]),
-        "progress": e["progress"] or 0, "counts": counts.get(e["id"], {}),
-        "elapsed_sec": e["elapsed_sec"], "error": e["error"],
-    } for e in db.list_experiments(ids=selected_ids())])
+class ViolationUpdate(BaseModel):
+    """只會更新有送的欄位"""
+    label: str | None = None
+    plate_gt: str | None = None
+    note: str | None = None
 
 
-@app.route("/api/violations/<int:vid>", methods=["POST"])
-def api_update_violation(vid):
-    db.update_violation(vid, request.get_json(force=True) or {})
-    return jsonify({"ok": True})
+@router.post("/violations/{vid}")
+def update_violation(vid: int, body: ViolationUpdate):
+    fields = body.model_dump(exclude_unset=True)
+    if fields.get("label") not in (None, "", *db.LABELS):
+        raise ApiError("標註只能是 " + " / ".join(db.LABELS))
+    db.update_violation(vid, fields)
+    return {"ok": True}

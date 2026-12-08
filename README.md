@@ -19,7 +19,7 @@
 
 ```
 helmet/
-├── app.py                  # 網頁實驗平台 (Flask) 入口
+├── app.py                  # 網頁實驗平台入口 (啟動 Uvicorn → web/main.py)
 ├── main.py                 # 命令列批次處理入口
 ├── run.bat                 # Windows 一鍵啟動 (讀 .env → 啟動 PostgreSQL → 開網頁)
 ├── core/
@@ -36,16 +36,20 @@ helmet/
 │   │   ├── gt_match.py     #   標註畫面 (img 真值) 比對
 │   │   └── processor.py    #   process_video(): 串起整個流程
 │   └── db.py               # PostgreSQL 資料表與存取
-├── web/                    # 網頁各頁面的路由
+├── web/                    # 後端 API (FastAPI), 全部在 /api/ 底下
+│   ├── main.py             #   建立 app、掛 router、錯誤處理、提供 webui/ 靜態網頁
+│   ├── auth.py             #   登入: middleware 檢查密碼 (HTTP Basic)
 │   ├── common.py           #   共用工具 (影片讀取、JSON 檔、CSV、選取實驗)
 │   ├── jobs.py             #   背景執行實驗
-│   ├── settings.py         #   模型 / 標定矩陣路徑設定、選檔視窗
+│   ├── settings.py         #   共用常數 (/api/meta)、模型路徑設定、預設標定
 │   ├── experiments.py      #   建立 / 檢視 / 標註實驗
 │   ├── compare.py          #   比較實驗、CSV 匯出
 │   ├── videos.py           #   影片與真值、標註違規畫面
 │   └── calibration.py      #   相機標定
-├── templates/              # 網頁 HTML 模板
-├── static/                 # CSS
+├── webui/                  # 前端 (純 HTML / CSS / JS, 用 fetch 呼叫 /api)
+│   ├── *.html              #   每一頁一個檔案 (index / experiments / experiment / videos / compare / calibration)
+│   ├── js/                 #   common.js 共用 (版面、API) + 每一頁各自的 JS
+│   └── css/
 ├── configs/
 │   └── custom_bytetrack.yaml   # 自訂 ByteTrack 參數
 ├── requirements.txt
@@ -106,8 +110,9 @@ cp .env.example .env
 | `DATABASE_URL` | PostgreSQL 連線字串（必填） |
 | `HELMET_MODEL_PATH` | 安全帽模型權重，留空則使用 `runs/detect/train_v2/weights/best.pt` |
 | `PLATE_MODEL_PATH` | 車牌偵測模型權重，留空則使用 `weights/license_plate_detector.pt` |
-| `HOST` / `PORT` | 網頁伺服器位址，預設 `127.0.0.1:5000` |
-| `FLASK_SECRET_KEY` | Flask session 金鑰（必填，用 `python -c "import secrets; print(secrets.token_hex(32))"` 產生） |
+| `HOST` / `PORT` | 網頁伺服器位址，預設 `0.0.0.0:7777` |
+| `ROOT_PATH` | 對外網址的路徑前綴，例如 `/s113321017`；本機測試留空 |
+| `APP_PASSWORD` | 網站密碼（必填，至少 12 字，可用 `python -c "import secrets; print(secrets.token_urlsafe(16))"` 產生） |
 | `PYTHON_EXE` / `PGBIN` / `PGDATA` | 只有 `run.bat` 會用到 |
 
 ## 使用方式
@@ -119,9 +124,19 @@ conda activate helmet
 python app.py
 ```
 
-啟動後打開 <http://127.0.0.1:5000>。
+啟動後打開 <http://127.0.0.1:7777>，瀏覽器會跳出帳號密碼框：帳號隨便填，密碼填 `.env` 的 `APP_PASSWORD`。瀏覽器會記住，關掉瀏覽器才要重新輸入。API 文件在 `/api/docs`。
 
 在 Windows 上也可以直接雙擊 `run.bat`，它會先啟動 PostgreSQL，再開啟網頁。
+
+架在反向代理後面（例如 `https://demo.wke.csie.ncnu.edu.tw/s113321017/`）時，`.env` 要改：
+
+```
+ROOT_PATH=/s113321017
+```
+
+密碼是隨每個請求傳送的，放到網路上一定要經過 https（demo.wke 的反向代理是 https）。
+完整的上線步驟（固定 IP、防火牆、IIS、驗收、疑難排解）見 [DEPLOY.md](DEPLOY.md)。
+背景執行實驗只能有一個程序，所以不能用 `--reload` 或 `--workers` 開多個 worker。
 
 ### 命令列批次處理
 

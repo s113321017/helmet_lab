@@ -1,24 +1,25 @@
 """
-檔案路徑設定 (模型) 和預設相機標定: 改了就存檔, 重新整理頁面或刪除實驗後不會跳回預設; 本機選檔視窗
+檔案路徑設定 (模型) 和預設相機標定: 改了就存檔, 重新整理頁面或刪除實驗後不會跳回預設
+GET /api/meta: 網頁共用的常數 (違規類型、狀態文字、參數說明)
+(舊版的「瀏覽…」會在伺服器上跳出檔案總管, 改成架在網路上之後拿掉了: 模型路徑直接輸入或從下拉選)
 """
 
 import os
-import sys
 import glob
-import subprocess
 
-from flask import request, jsonify, abort
+from fastapi import APIRouter
+from pydantic import BaseModel
 
 from core import db
-from core.pipeline import BASE_DIR, DEFAULT_PARAMS
+from core.pipeline import BASE_DIR, DEFAULT_PARAMS, PARAM_SPECS, VIOLATION_TYPES
 
-from . import app
-from .common import read_json, write_json
+from .common import STATUS_TEXT, read_json, write_json
+
+router = APIRouter(tags=["settings"])
 
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "model_settings.json")
 FILE_KEYS = {"helmet_model_path": ".pt", "plate_model_path": ".pt"}
 MULTI_KEYS = {"helmet_model_path"}   # 可以選多個, 每個各建一個實驗 (同一批次比較)
-FILE_TYPES = {".pt": ("選擇模型檔 (.pt)", "PyTorch 模型 (*.pt)")}
 
 
 def valid_file(key, path):
@@ -57,31 +58,21 @@ def model_choices():
     return sorted(set(found + [DEFAULT_PARAMS["helmet_model_path"], DEFAULT_PARAMS["plate_model_path"]]))
 
 
-@app.route("/api/file-setting", methods=["POST"])
-def file_setting():
-    return jsonify({"saved": save_file_setting(request.form.get("key", ""), request.form.get("value", "").strip())})
+@router.get("/meta")
+def meta():
+    return {
+        "violation_types": VIOLATION_TYPES, "status_text": STATUS_TEXT, "labels": db.LABELS,
+        "param_specs": [{"key": k, "label": label, "type": typ, "group": group, "help": help_text}
+                        for k, label, typ, group, help_text in PARAM_SPECS],
+        "defaults": DEFAULT_PARAMS,
+    }
 
 
-_PICK_SCRIPT = """
-import sys, tkinter as tk
-from tkinter import filedialog
-start, title, type_name, pattern = sys.argv[1:5]
-r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)
-print(filedialog.askopenfilename(title=title, initialdir=start, filetypes=[(type_name, pattern)]))
-"""
+class FileSetting(BaseModel):
+    key: str
+    value: str = ""
 
 
-@app.route("/api/pick-file", methods=["POST"])
-def pick_file():
-    """在本機跳出檔案總管選檔, 只能選指定副檔名 (網頁只跑在 127.0.0.1, 所以可以直接開視窗)"""
-    ext = request.form.get("ext", "")
-    if ext not in FILE_TYPES:
-        abort(400)
-    title, type_name = FILE_TYPES[ext]
-    current = request.form.get("current", "")
-    start = os.path.dirname(current) if os.path.isfile(current) else BASE_DIR
-    out = subprocess.run([sys.executable, "-c", _PICK_SCRIPT, start, title, type_name, "*" + ext],
-                         capture_output=True, text=True, encoding="utf-8",
-                         env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout.strip()
-    path = os.path.normpath(out) if out else ""
-    return jsonify({"path": path if path.lower().endswith(ext) else ""})
+@router.post("/file-setting")
+def file_setting(body: FileSetting):
+    return {"saved": save_file_setting(body.key, body.value.strip())}

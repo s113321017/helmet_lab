@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>實驗紀錄 · 違規偵測實驗平台</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/common.js"></script>
+</head>
+<body data-page="experiments.html">
+<main>
+<section class="panel">
+  <h2>實驗紀錄</h2>
+  <div class="btn-row" style="margin-bottom:10px">
+    <button type="button" id="btn-compare">比較選取</button>
+    <button type="button" data-export="compare">匯出指標 CSV</button>
+    <button type="button" data-export="violations">匯出違規 CSV</button>
+    <button type="button" data-export="tracks">匯出車輛追蹤 CSV</button>
+    <button type="button" class="danger" id="btn-delete">刪除選取</button>
+    <span class="muted small">不勾選直接匯出 = 全部實驗</span>
+  </div>
+  <div class="table-wrap">
+  <table id="exp-table">
+    <thead><tr id="exp-head"></tr></thead>
+    <tbody id="exp-body"><tr><td class="loading">載入中…</td></tr></tbody>
+  </table>
+  </div>
+</section>
+</main>
+<script src="js/experiments.js"></script>
+</body>
+</html>

@@ -48,7 +48,7 @@ textarea { min-height: 60px; }
 button, .btn { display: inline-block; background: var(--panel); color: var(--text); border: 1px solid var(--border);
   border-radius: 5px; padding: 5px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
 button:hover, .btn:hover { border-color: var(--accent); text-decoration: none; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { color: var(--bad); }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .param-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
@@ -87,6 +87,11 @@ tr:hover td { background: var(--bg); }
 .status.stopped { color: var(--warn); }
 .progress { height: 4px; background: var(--border); border-radius: 2px; margin-top: 4px; width: 100px; }
 .progress > div { height: 100%; background: var(--accent); border-radius: 2px; }
+/* 影片上傳進度條 */
+.upload-progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.upload-progress[hidden] { display: none; }
+.upload-track { flex: 1; max-width: 420px; height: 10px; background: var(--border); border-radius: 5px; overflow: hidden; }
+.upload-track > div { width: 0; height: 100%; background: var(--accent); transition: width .2s; }
 
 /* 違規標註 */
 .thumb { height: 64px; border-radius: 4px; border: 1px solid var(--border); display: block; }
@@ -133,3 +138,8 @@ video { max-width: 100%; border-radius: 6px; }
   /* 窄螢幕側邊欄蓋在內容上面, 不擠壓內容 */
   .sidebar { position: fixed; left: 0; z-index: 4; box-shadow: 2px 0 8px rgba(0, 0, 0, .15); }
 }
+
+/* 提示訊息 */
+#toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
+#toasts .flash { margin: 0; max-width: 420px; white-space: pre-line; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+.loading { color: var(--muted); padding: 8px 0; }

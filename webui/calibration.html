@@ -1,9 +1,16 @@
-{% extends "base.html" %}
-{% block title %}相機標定{% endblock %}
-{% block head %}
-<link rel="stylesheet" href="{{ static_url('calibration.css') }}">
-{% endblock %}
-{% block content %}
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>相機標定 · 違規偵測實驗平台</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/calibration.css">
+  <script src="js/common.js"></script>
+</head>
+<body data-page="calibration.html">
+<main>
 <section class="panel">
   <h2>相機標定 <span class="mode-badge" id="mode-badge">1. 選參考圖</span></h2>
   <p class="muted small">
@@ -11,7 +18,7 @@
     輸入兩線間距和第一條線的長度,就能算出矩陣。之後點兩點測距離檢查準確度。每次標定都會存成新的一筆紀錄,不會覆蓋舊的結果。
   </p>
   <div class="btn-row" style="margin-bottom:10px">
-    <label>影片 <select id="src-video">{% for v in videos %}<option>{{ v }}</option>{% endfor %}</select></label>
+    <label>影片 <select id="src-video"></select></label>
     <label>第 <input type="number" id="src-t" value="0" min="0" step="0.5" style="width:80px"> 秒</label>
     <button type="button" id="btn-frame">截取畫面</button>
     <span class="muted">或</span>
@@ -33,6 +40,8 @@
             <label class="small">兩線間距 (m) <input type="number" id="rect-w" step="0.01" min="0" style="width:80px"></label>
             <label class="small">第一條線長度 (m) <input type="number" id="rect-l" step="0.01" min="0" style="width:80px"></label>
           </div>
+          <label class="small">相機規格 <select id="cam-spec"></select></label>
+          <div class="muted small">用來推算路面的橫向方向。拍攝時用水平儀把手機左右擺平,固定 1× 主鏡頭、關閉防手震。</div>
           <label class="small"><input type="checkbox" id="snap-on" checked> 放開時自動貼齊標線</label>
           <div class="muted small" id="snap-msg"></div>
           <svg class="rect-diagram" viewBox="0 0 200 100" aria-hidden="true">
@@ -45,8 +54,9 @@
           </svg>
           <ol class="muted small" style="margin:4px 0;padding-left:18px">
             <li>第一條線:沿著有長度依據的標線 (例如黃色虛線) 按住拖拉,起點和終點拉到虛線段的頭或尾附近。
-              放開後會貼齊標線中心,兩端吸到最近的虛線端點 (圖上的小圓點);附近沒有端點的那一頭保留手拉的位置。</li>
-            <li>第二條線:沿著另一條平行的標線 (例如白線) 按住拖拉,長短不拘;貼齊後兩端會放到跟第一條線兩端同高度的位置。</li>
+              放開後會貼齊標線中心,兩端吸到最近的虛線端點 (吸住的端點會畫成黃點);附近沒有端點的那一頭保留手拉的位置。</li>
+            <li>第二條線:沿著另一條平行的標線 (例如白線) 按住拖拉,長短不拘;貼齊後兩端會依相機規格推算,放到第一條線兩端在路面上的正對面
+              (兩線延長的交點跟畫面中心差越多,相機偏離道路越多,修正也越大)。</li>
             <li>檢查端點對不對 (點端點會出現放大鏡);拖端點或線中間的方塊可以微調,微調不會再自動吸附。</li>
           </ol>
           <div class="btn-row" style="margin:8px 0">
@@ -83,8 +93,7 @@
       <div id="test-panel" hidden>
         <h3 style="margin:0 0 6px">測試距離</h3>
         <div class="result-box" id="calib-summary"></div>
-        <p class="muted small">在圖上點兩個點,會算出換算後的真實距離。填入你實際量的距離後儲存,誤差會一起記下來。</p>
-        <div class="result-box">
+        <p class="muted small">在圖上點兩個點,會算出換算後的真實距離。填入你實際量的距離後儲存,誤差會一起記下來。</p>        <div class="result-box">
           <div>點 1: <span id="t-p1">–</span></div>
           <div>點 2: <span id="t-p2">–</span></div>
           <div>換算距離: <span class="big-dist" id="t-dist">–</span></div>
@@ -113,35 +122,11 @@
   <table>
     <thead><tr><th>名稱</th><th>建立時間</th><th>來源</th><th>矩形</th><th>備註</th><th class="num">點數</th><th class="num">回推誤差 RMS</th>
       <th class="num">測試筆數</th><th class="num">平均測試誤差</th><th class="num">測速實驗</th><th></th></tr></thead>
-    <tbody>
-    {% for c in calibrations %}
-      {% set errs = c.tests|selectattr("error_pct", "ne", none)|map(attribute="error_pct")|map("abs")|list %}
-      <tr class="{% if c.name == current %}is-current{% endif %}">
-        <td><a href="{{ url_for('calibration_get', name=c.name) }}" target="_blank" title="檢視完整資料 (JSON)">{{ c.name }}</a></td>
-        <td>{{ c.created_at or "–" }}</td><td>{{ c.source or "–" }}</td>
-        <td>{{ "%g × %g m"|format(c.rect.w, c.rect.l) if c.rect else "–" }}</td>
-        <td>{{ c.note or "" }}</td>
-        <td class="num">{{ c.image_points|length if c.image_points else "–" }}</td>
-        <td class="num">{{ "%.3f m"|format(c.rms_m) if c.rms_m is not none else "–" }}</td>
-        <td class="num">{{ c.tests|length }}</td>
-        <td class="num">{{ "%.1f%%"|format(errs|sum / errs|length) if errs else "–" }}</td>
-        <td class="num">{{ c.runs }}</td>
-        <td class="btn-row" style="flex-wrap:nowrap">
-          {% if c.image %}<a class="btn" href="{{ url_for('calibration_page', open=c.name) }}">開啟測試</a>{% endif %}
-          <button type="button" data-default="{{ c.name }}">設為預設</button>
-          <button type="button" class="danger" data-delete="{{ c.name }}">刪除</button>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="11" class="muted">還沒有標定紀錄</td></tr>
-    {% endfor %}
-    </tbody>
+    <tbody id="records-body"><tr><td colspan="11" class="loading">載入中…</td></tr></tbody>
   </table>
   </div>
 </section>
-{% endblock %}
-
-{% block scripts %}
-<script>const OPEN_NAME = {{ open_name|tojson }};   // 從標定紀錄「開啟測試」進來時要打開的那筆</script>
-<script src="{{ static_url('calibration.js') }}"></script>
-{% endblock %}
+</main>
+<script src="js/calibration.js"></script>
+</body>
+</html>
