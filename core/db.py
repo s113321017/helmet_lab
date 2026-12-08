@@ -2,7 +2,7 @@
 PostgreSQL 資料庫: 每次實驗的參數、結果、違規紀錄、人工標註都存在資料庫 helmet_lab
 連線字串從 .env (或環境變數) 的 DATABASE_URL 讀取, 例如 postgresql://postgres:密碼@localhost:5432/helmet_lab
 
-資料表 (依 ER Model v9):
+資料表:
     batch    批次 (一次送出多個實驗)
     model    安全帽模型版本 (權重路徑)
     video    影片 (test_videos/ 底下的檔名 + fps)

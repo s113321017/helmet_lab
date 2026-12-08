@@ -161,8 +161,6 @@ YOLO("yolov8s.pt").train(data="AI city Challenge.v1i.yolov8/data.yaml", epochs=3
 
 ## 資料庫
 
-依 ER Model v8 設計：
-
 | 資料表 | 內容 |
 |---|---|
 | `batch` | 批次（一次送出多個實驗） |
