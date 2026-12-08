@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from core import db
+from core import db, metrics
 from core.pipeline import DEFAULT_PARAMS, PARAM_SPECS, normalize_params, plate_status
 
 from . import jobs
@@ -163,7 +163,7 @@ def experiment_detail(exp_id: int):
     exp = {k: v for k, v in exp.items() if k != "log"}   # log 是伺服器上的路徑, 不用給網頁
     return {"exp": {**exp, "status_text": STATUS_TEXT.get(exp["status"], exp["status"])},
             "violations": violations, "tracks": db.list_tracks(exp_id),
-            "metrics": db.compute_metrics(exp, violations), "predictions": db.list_predictions(exp_id),
+            "metrics": metrics.compute_metrics(exp, violations), "predictions": db.list_predictions(exp_id),
             "log_text": log_text}
 
 
@@ -192,21 +192,14 @@ def rerun_experiment(exp_id: int):
     return {"id": new_id, "message": f"已重新排入實驗 #{new_id}"}
 
 
-class DeleteBody(BaseModel):
-    ids: list[int]
-
-
-@router.post("/experiments/delete")
-def delete_experiments(body: DeleteBody):
-    deleted = 0
-    for exp_id in body.ids:
-        exp = db.get_experiment(exp_id)
-        if exp is None or exp["status"] == "running":
-            continue
-        db.delete_experiment(exp_id)
-        shutil.rmtree(db.experiment_dir(exp_id), ignore_errors=True)
-        deleted += 1
-    return {"deleted": deleted, "message": f"已刪除 {deleted} 個實驗 (執行中的不會刪除)"}
+def delete_experiment(exp_id):
+    """刪除一個實驗 (含輸出檔案); 找不到或執行中的不刪, 回傳 False (API 是 main.py 的 POST /api/delete/experiments)"""
+    exp = db.get_experiment(exp_id)
+    if exp is None or exp["status"] == "running":
+        return False
+    db.delete_experiment(exp_id)
+    shutil.rmtree(db.experiment_dir(exp_id), ignore_errors=True)
+    return True
 
 
 class NotesBody(BaseModel):

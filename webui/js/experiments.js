@@ -83,7 +83,7 @@ start(async ({meta}) => {
     if (!ids.length) return notify('先勾選要刪除的實驗', 'error');
     if (!confirm('確定刪除選取的實驗?截圖和紀錄會一起刪除')) return;
     try {
-      notify((await api('api/experiments/delete', {method: 'POST', json: {ids: ids.map(Number)}})).message);
+      notify((await api('api/delete/experiments', {method: 'POST', json: {ids: ids.map(Number)}})).message);
     } catch (err) { notify(err.message, 'error'); }
     load();
   });

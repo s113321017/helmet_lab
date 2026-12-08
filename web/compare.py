@@ -6,10 +6,10 @@ import json
 
 from fastapi import APIRouter, Request
 
-from core import db
+from core import db, metrics
 from core.pipeline import DEFAULT_PARAMS, VIOLATION_TYPES, plate_status
 
-from .common import STATUS_TEXT, selected_experiments, csv_response
+from .common import STATUS_TEXT, ApiError, selected_experiments, csv_response
 
 router = APIRouter(tags=["compare"])
 
@@ -56,7 +56,7 @@ def chart_data(rows, diff_keys):
 @router.get("/compare")
 def compare(request: Request):
     exps = selected_experiments(request)
-    rows = [(e, db.compute_metrics(e)) for e in exps]
+    rows = [(e, metrics.compute_metrics(e)) for e in exps]
     diff_keys = params_diff_keys(exps)
     return {
         "rows": [{"exp": {k: e[k] for k in ("id", "name", "video", "status", "params", "avg_ms_per_frame")}
@@ -67,8 +67,7 @@ def compare(request: Request):
     }
 
 
-# ===== CSV 匯出 (舊的實驗在前) =====
-@router.get("/export/violations.csv")
+# ===== CSV 匯出 (舊的實驗在前): 三種表格共用一支 GET /export/{kind}.csv, 實際內容由下面三個函式產生 =====
 def export_violations(request: Request):
     headers = (["experiment_id", "experiment_name", "batch", "video"] + PARAM_HEADERS
                + ["time_sec", "frame_idx", "violation_type", "track_id", "det_conf", "plate_text_raw",
@@ -83,7 +82,6 @@ def export_violations(request: Request):
     return csv_response("violations.csv", headers, rows)
 
 
-@router.get("/export/tracks.csv")
 def export_tracks(request: Request):
     headers = ["experiment_id", "experiment_name", "video", "track_id", "class_name", "first_sec", "last_sec",
                "frames", "avg_speed_kmh", "max_speed_kmh"]
@@ -99,16 +97,26 @@ IMG_KEYS = ["judged", "hit", "detected", "missed", "hit_rate"]
 TIMING_KEYS = ["processed_frames", "elapsed_sec", "avg_ms_per_frame", "avg_track_ms", "avg_plate_ms", "avg_ocr_ms"]
 
 
-@router.get("/export/compare.csv")
 def export_compare(request: Request):
     headers = (["experiment_id", "name", "batch", "video", "status"] + PARAM_HEADERS
                + [f"{vt}_{m}" for vt in VIOLATION_TYPES for m in METRIC_KEYS]
                + [f"plate_{m}" for m in PLATE_KEYS] + [f"img_{m}" for m in IMG_KEYS] + TIMING_KEYS)
     rows = []
     for e in reversed(selected_experiments(request)):
-        m = db.compute_metrics(e)
+        m = metrics.compute_metrics(e)
         rows.append([e["id"], e["name"], e["batch"], e["video"], e["status"]] + export_params(e)
                     + [m["per_type"][vt][k] for vt in VIOLATION_TYPES for k in METRIC_KEYS]
                     + [m["plate"][k] for k in PLATE_KEYS] + [m["img"][k] for k in IMG_KEYS]
                     + [e[k] for k in TIMING_KEYS])
     return csv_response("compare.csv", headers, rows)
+
+
+EXPORTS = {"violations": export_violations, "tracks": export_tracks, "compare": export_compare}
+
+
+@router.get("/export/{kind}.csv")
+def export_csv(kind: str, request: Request):
+    """kind = violations (違規) / tracks (追蹤) / compare (比較指標)"""
+    if kind not in EXPORTS:
+        raise ApiError("沒有這種匯出: " + kind, 404)
+    return EXPORTS[kind](request)

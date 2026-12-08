@@ -210,7 +210,7 @@ $('gt-capture').addEventListener('click', async () => {
 async function loadList() {
   const name = current;
   try {
-    const data = await api('api/gt-imgs?video=' + encodeURIComponent(name));
+    const data = await api('api/img/video/' + encodeURIComponent(name));
     if (name !== current) return;   // 載入期間換了影片
     items = data;
   } catch (err) {
@@ -235,7 +235,7 @@ async function loadList() {
     delBtn.onclick = async () => {
       if (!confirm('刪除這張標註畫面? (實驗的比對結果也會一起刪除)')) return;
       try {
-        await api(`api/gt-imgs/${i.iid}/delete`, {method: 'POST'});
+        await api('api/delete/gt-imgs', {method: 'POST', json: {ids: [i.iid]}});
       } catch (err) { msg('刪除失敗: ' + err.message); return; }
       loadList();
     };

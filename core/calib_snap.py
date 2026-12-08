@@ -99,7 +99,7 @@ def _rough_centers(chs, a, b, half):
 def _ransac(pts, thr, iters=300):
     """RANSAC 找直線, 回傳 inlier 遮罩"""
     rng = np.random.default_rng(0)
-    best = np.zeros(len(pts), bool)
+    best = np.zeros(len(pts), bool) 
     for _ in range(iters):
         i, j = rng.choice(len(pts), 2, replace=False)
         d = pts[j] - pts[i]

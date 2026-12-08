@@ -54,7 +54,6 @@ function renderForm(meta, form) {
     </fieldset>`));
 
   document.querySelectorAll('.add-file').forEach(btn => btn.addEventListener('click', () => addFileRow(btn)));
-  document.querySelectorAll('input[data-ext]').forEach(i => i.addEventListener('change', () => saveFile(i)));
 }
 
 // 多加一列模型路徑 (同一個欄位名稱送出多個值 → 每個模型各建一個實驗)
@@ -73,14 +72,6 @@ function addFileRow(btn) {
   row.appendChild(remove);
   rows.appendChild(row);
   input.focus();
-}
-
-// 路徑一改就存到伺服器, 刪除實驗或重新整理後不會跳回預設 (多加的模型列不存, 預設只記第一個)
-async function saveFile(input) {
-  if (input.dataset.extra) return;
-  try {
-    await api('api/file-setting', {method: 'POST', json: {key: input.name, value: input.value}});
-  } catch (err) { /* 存不到就算了, 送出實驗時還會再存一次 */ }
 }
 
 start(async ({meta}) => {

@@ -174,5 +174,5 @@ YOLO("yolov8s.pt").train(data="AI city Challenge.v1i.yolov8/data.yaml", epochs=3
 | `img` | 從影片切出的單人裁切圖與人工真值 `gt_ans` |
 | `ri` | run 對 img 的預測；用複合外鍵確保 run 和 img 屬於同一支影片 |
 
-舊版的 `experiments` / `violations` / `tracks` / `video_gt` 資料表還在的話，啟動時會自動把資料搬進新表（舊表保留不刪，實驗編號不變）。
+資料表、VIEW、FUNCTION 定義在 `core/schema.sql`，每次啟動時執行（重複執行不會動到資料）。
 

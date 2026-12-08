@@ -8,7 +8,7 @@ import re
 import time
 
 import cv2
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, File, Form, UploadFile
 from pydantic import BaseModel
 
 from core import db
@@ -109,11 +109,6 @@ def _save_gt_crop(frame, bbox, path):
     cv2.imwrite(path, crop)
 
 
-@router.get("/gt-imgs")
-def list_gt_imgs(video: str = Query("")):
-    return db.list_imgs(video)
-
-
 class GtImg(BaseModel):
     video: str
     time: float
@@ -150,11 +145,11 @@ def add_gt_img(body: GtImg):
     return db.get_img(iid)
 
 
-@router.post("/gt-imgs/{iid}/delete")
-def delete_gt_img(iid: int):
+def delete_gt_img(iid):
+    """刪除一張標註畫面 (含裁切圖); API 是 main.py 的 POST /api/delete/gt-imgs"""
     db.delete_img(iid)
     remove_file(os.path.join(GT_IMG_DIR, f"{iid}.jpg"))
-    return {"ok": True}
+    return True
 
 
 @router.get("/gt-imgs/{iid}/image")

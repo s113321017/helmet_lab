@@ -80,13 +80,9 @@ def read_json(path, default=None):
         return default
 
 
-def write_json(path, data, exclusive=False):
-    """exclusive=True: 檔案已存在就報錯, 絕不覆蓋; 否則先寫暫存檔再換掉, 寫到一半當掉也不會留下壞檔"""
+def write_json(path, data):
+    """先寫暫存檔再換掉, 寫到一半當掉也不會留下壞檔"""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    if exclusive:
-        with open(path, "x", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        return
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(path + ".tmp", path)

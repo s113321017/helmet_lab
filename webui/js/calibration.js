@@ -545,7 +545,7 @@ function recordRow(c, current) {
   const enc = encodeURIComponent(c.name);
   return html`
     <tr class="${c.name === current ? 'is-current' : ''}">
-      <td><a href="api/calibrations/${enc}" target="_blank" title="檢視完整資料 (JSON)">${c.name}</a></td>
+      <td>${c.name}</td>
       <td>${c.created_at || '–'}</td><td>${c.source || '–'}</td>
       <td>${c.rect ? `${+c.rect.w} × ${+c.rect.l} m` : '–'}</td>
       <td>${c.note || ''}</td>
@@ -580,7 +580,7 @@ $('records-body').addEventListener('click', async e => {
   } else if (b.dataset.delete) {
     const name = b.dataset.delete;
     if (!confirm(`確定刪除標定「${name}」和參考圖?刪除後無法復原。\n如果它是目前的預設標定,建立實驗會改用最新的一筆。`)) return;
-    try { await api(`api/calibrations/${encodeURIComponent(name)}`, {method: 'DELETE'}); }
+    try { await api('api/delete/calibrations', {method: 'POST', json: {ids: [name]}}); }
     catch (err) { return alert('刪除失敗: ' + err.message); }
     if (calib && calib.name === name) { location.href = 'calibration.html'; return; }   // 正在測試的那筆被刪了
     refreshRecords();
@@ -592,7 +592,8 @@ start(async () => {
   if (data) data.videos.forEach(v => $('src-video').add(new Option(v, v)));
   if (OPEN_NAME) {
     try {
-      const c = await api(`api/calibrations/${encodeURIComponent(OPEN_NAME)}`);
+      const c = data && data.calibrations.find(x => x.name === OPEN_NAME);   // 列表裡就有完整資料
+      if (!c) throw new Error(`找不到標定「${OPEN_NAME}」`);
       await loadImage(`api/calibrations/${encodeURIComponent(c.name)}/image`, c.source);
       calib = c; startTest();
     } catch (e) { alert('開啟標定紀錄失敗: ' + e.message); }

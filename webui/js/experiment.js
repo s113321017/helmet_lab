@@ -270,7 +270,7 @@ async function headAction(act) {
       location.href = 'experiments.html';
     } else if (act === 'delete') {
       if (!confirm('確定刪除這個實驗?')) return;
-      notifyNext((await api('api/experiments/delete', {method: 'POST', json: {ids: [EXP_ID]}})).message);
+      notifyNext((await api('api/delete/experiments', {method: 'POST', json: {ids: [EXP_ID]}})).message);
       location.href = 'experiments.html';
     }
   } catch (err) { notify(err.message, 'error'); }

@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core import db
@@ -65,6 +66,54 @@ async def validation_error(_request: Request, exc: RequestValidationError):
 # ===== API =====
 for module in (settings, experiments, compare, videos, calibration):
     app.include_router(module.router, prefix="/api")
+
+
+# 讀 view 共用一支 API: GET /api/{name}/{column}/{value} = SELECT * FROM <view> WHERE <column> = value
+# 只能查下面白名單裡的 view 和欄位, 而且一定要帶篩選 (不提供整個 view 全部列出)
+# 要放在各模組的路由後面: /api/videos/file/{filename} 這種三段的網址會先被原本的路由接走
+VIEWS = {
+    # 網址名稱: (view, {可以篩選的欄位: 型別}, 排序)
+    "img": ("img_view", {"video": str, "iid": int}, ["frame_idx", "iid"]),               # 標註畫面
+    "gt": ("gt_view", {"video": str}, ["violation_type"]),                               # 影片真值
+}
+
+
+@app.get("/api/{name}/{column}/{value}", tags=["view"])
+def read_view(name: str, column: str, value: str):
+    """例如 /api/img/video/test.mp4、/api/gt/video/test.mp4"""
+    if name not in VIEWS:
+        raise ApiError("沒有這種資料: " + name, 404)
+    view, columns, order = VIEWS[name]
+    if column not in columns:
+        raise ApiError(f"{name} 只能用這些欄位篩選: {', '.join(columns)}")
+    try:
+        value = columns[column](value)
+    except ValueError:
+        raise ApiError(f"{column} 要填數字") from None
+    return db.select_view(view, column, value, order)
+
+
+# 刪除共用一支 API: POST /api/delete/{kind}, body {"ids": [...]}; 實際刪除由各模組的函式做
+DELETERS = {
+    "experiments": ("個實驗", experiments.delete_experiment),    # ids = 實驗編號, 執行中的會跳過
+    "gt-imgs": ("張標註畫面", videos.delete_gt_img),            # ids = 標註畫面編號 (iid)
+    "calibrations": ("筆標定", calibration.calibration_delete),  # ids = 標定名稱; 還有實驗在用會回 409
+}
+
+
+class DeleteBody(BaseModel):
+    ids: list[int | str]
+
+
+@app.post("/api/delete/{kind}", tags=["delete"])
+def delete_items(kind: str, body: DeleteBody):
+    if kind not in DELETERS:
+        raise ApiError("沒有這種刪除: " + kind, 404)
+    unit, delete_one = DELETERS[kind]
+    deleted = sum(bool(delete_one(i)) for i in body.ids)
+    skipped = len(body.ids) - deleted
+    return {"deleted": deleted,
+            "message": f"已刪除 {deleted} {unit}" + (f" ({skipped} {unit}執行中或不存在,沒有刪除)" if skipped else "")}
 
 
 # ===== 網頁 (最後才 mount, 不然會攔截上面的 API 路由) =====

@@ -1,5 +1,5 @@
 """
-檔案路徑設定 (模型) 和預設相機標定: 改了就存檔, 重新整理頁面或刪除實驗後不會跳回預設
+檔案路徑設定 (模型) 和預設相機標定: 建立實驗時存檔, 重新整理頁面或刪除實驗後不會跳回預設
 GET /api/meta: 網頁共用的常數 (違規類型、狀態文字、參數說明)
 (舊版的「瀏覽…」會在伺服器上跳出檔案總管, 改成架在網路上之後拿掉了: 模型路徑直接輸入或從下拉選)
 """
@@ -8,7 +8,6 @@ import os
 import glob
 
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 from core import db
 from core.pipeline import BASE_DIR, DEFAULT_PARAMS, PARAM_SPECS, VIOLATION_TYPES
@@ -40,13 +39,8 @@ def save_file_setting(key, path):
 
 
 def default_calib_name():
-    """建立實驗時預設的相機標定名稱 (不一定還存在, 呼叫的地方要檢查);
-    舊版存的是標定檔路徑 homography_path, 檔名就是搬進資料庫後的標定名稱"""
-    settings = read_json(SETTINGS_PATH, {})
-    if "default_calib" in settings:
-        return settings["default_calib"]
-    legacy = settings.get("homography_path")
-    return os.path.splitext(os.path.basename(legacy))[0] if legacy else ""
+    """建立實驗時預設的相機標定名稱 (不一定還存在, 呼叫的地方要檢查)"""
+    return read_json(SETTINGS_PATH, {}).get("default_calib", "")
 
 
 def save_default_calib(name):
@@ -67,12 +61,3 @@ def meta():
         "defaults": DEFAULT_PARAMS,
     }
 
-
-class FileSetting(BaseModel):
-    key: str
-    value: str = ""
-
-
-@router.post("/file-setting")
-def file_setting(body: FileSetting):
-    return {"saved": save_file_setting(body.key, body.value.strip())}
