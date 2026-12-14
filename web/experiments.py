@@ -31,6 +31,30 @@ def check_name(name):
         raise ApiError(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
 
 
+def _parse_values(key, label, typ, raws):
+    """
+    一個欄位填的值 (raws: 去掉空白和重複後的字串) 轉成參數值的 list, 有多個值就是要掃描
+    int / float: 第一個值用逗號拆開再轉型; 檔案欄位: 每個都要是存在的檔案而且副檔名正確; 其他: 原樣
+    """
+    if typ in ("int", "float"):
+        conv = (lambda s: int(float(s))) if typ == "int" else float
+        try:
+            values = [conv(s.strip()) for s in raws[0].split(",") if s.strip()]
+        except ValueError:
+            raise ApiError(f"「{label}」的值無法解析: {raws[0]}")
+        if not values:   # 只填逗號 (例如 ",")
+            raise ApiError(f"「{label}」沒有填數字: {raws[0]}")
+        return values
+    ext = FILE_KEYS.get(key)
+    if ext:
+        for r in raws:
+            if not r.lower().endswith(ext):
+                raise ApiError(f"「{label}」只能選 {ext} 檔: {r}")
+            if not os.path.isfile(r):
+                raise ApiError(f"「{label}」找不到檔案: {r}")
+    return raws
+
+
 def parse_param_form(form):
     """
     讀網頁表單的參數 (FormData, 跟 HTML 表單送出的格式一樣)。回傳 (固定參數, 掃描參數 {key: [值...]})
@@ -52,21 +76,7 @@ def parse_param_form(form):
         if not raws:
             fixed[key] = DEFAULT_PARAMS[key]
             continue
-        if typ in ("int", "float"):
-            conv = (lambda s: int(float(s))) if typ == "int" else float
-            try:
-                values = [conv(s.strip()) for s in raws[0].split(",") if s.strip()]
-            except ValueError:
-                raise ApiError(f"「{label}」的值無法解析: {raws[0]}")
-        else:
-            values = raws
-            ext = FILE_KEYS.get(key)
-            if ext:
-                for r in raws:
-                    if not r.lower().endswith(ext):
-                        raise ApiError(f"「{label}」只能選 {ext} 檔: {r}")
-                    if not os.path.isfile(r):
-                        raise ApiError(f"「{label}」找不到檔案: {r}")
+        values = _parse_values(key, label, typ, raws)
         if len(values) > 1:
             sweep[key] = values
         else:
@@ -84,7 +94,7 @@ def sweep_label(key, value):
     return value
 
 
-def summary(e, counts):
+def exp_summary(e, counts):
     """列表和輪詢用的實驗摘要"""
     return {"id": e["id"], "name": e["name"], "batch": e["batch"], "video": e["video"], "status": e["status"],
             "status_text": status_text(e["status"]), "progress": e["progress"] or 0,
@@ -149,7 +159,7 @@ async def create_experiments(request: Request):
 def list_experiments(request: Request):
     """全部實驗 (新的在前); ?ids=1,2 只回傳這幾個 (輪詢進度用)"""
     counts = db.violation_counts()
-    return [summary(e, counts) for e in db.list_experiments(ids=selected_ids(request))]
+    return [exp_summary(e, counts) for e in db.list_experiments(ids=selected_ids(request))]
 
 
 @router.get("/experiments/{exp_id}")

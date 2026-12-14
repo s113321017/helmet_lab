@@ -197,7 +197,7 @@ const loadDetail = () => api(`api/experiments/${EXP_ID}`);
 
 // ---------- 違規標註 ----------
 // 回傳有沒有存成功; 失敗時呼叫的地方不要更新畫面, 不然看起來像存好了
-async function save(vid, data) {
+async function saveViolation(vid, data) {
   try {
     await api(`api/violations/${vid}`, {method: 'POST', json: data});
   } catch (err) {
@@ -224,7 +224,7 @@ function bindRow(row) {
 
   row.querySelectorAll('.label-btns button').forEach(btn => btn.addEventListener('click', async () => {
     const label = btn.classList.contains('on') ? '' : btn.dataset.label;   // 再按一次取消
-    if (!await save(vid, {label})) return;
+    if (!await saveViolation(vid, {label})) return;
     row.querySelectorAll('.label-btns button').forEach(b => b.classList.toggle('on', b.dataset.label === label));
     row.className = label ? `lab-${label}` : '';
     row.dataset.label = label || 'none';
@@ -233,16 +233,16 @@ function bindRow(row) {
   const gtInput = row.querySelector('.gt-input');
   gtInput.addEventListener('change', async () => {
     gtInput.value = gtInput.value.trim().toUpperCase();
-    if (await save(vid, {plate_gt: gtInput.value})) markPlate(row);
+    if (await saveViolation(vid, {plate_gt: gtInput.value})) markPlate(row);
   });
   row.querySelector('.gt-same').addEventListener('click', async () => {
     if (!row.dataset.fixed) return;
     gtInput.value = row.dataset.fixed;
-    if (await save(vid, {plate_gt: gtInput.value})) markPlate(row);
+    if (await saveViolation(vid, {plate_gt: gtInput.value})) markPlate(row);
   });
 
   const noteInput = row.querySelector('.note-input');
-  noteInput.addEventListener('change', () => save(vid, {note: noteInput.value}));
+  noteInput.addEventListener('change', () => saveViolation(vid, {note: noteInput.value}));
 }
 
 function applyFilter() {
@@ -278,17 +278,17 @@ function watch(d) {
   };
   const timer = setInterval(async () => {
     try {
-      const [e] = await api(`api/experiments?ids=${EXP_ID}`);
-      if (!e) { clearInterval(timer); return; }   // 被刪掉了
+      const [exp] = await api(`api/experiments?ids=${EXP_ID}`);
+      if (!exp) { clearInterval(timer); return; }   // 被刪掉了
       const progress = $('exp-progress');
-      if (progress) progress.textContent = ((e.progress || 0) * 100).toFixed(1) + '%';
-      const total = Object.values(e.counts).reduce((a, b) => a + b, 0);
-      const key = `${e.status}|${total}`;
+      if (progress) progress.textContent = ((exp.progress || 0) * 100).toFixed(1) + '%';
+      const total = Object.values(exp.counts).reduce((a, b) => a + b, 0);
+      const key = `${exp.status}|${total}`;
       if (key !== lastKey) { lastKey = key; pending = true; }
       if (pending && !typing()) {
         renderAll(await loadDetail());
         pending = false;
-        if (e.status !== 'queued' && e.status !== 'running') clearInterval(timer);   // 跑完了, 停止更新
+        if (exp.status !== 'queued' && exp.status !== 'running') clearInterval(timer);   // 跑完了, 停止更新
       }
     } catch (err) { /* 伺服器暫時沒回應, 下次再試 */ }
   }, 2000);

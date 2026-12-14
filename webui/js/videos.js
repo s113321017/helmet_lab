@@ -61,6 +61,24 @@ function showProgress(done, total) {
   $('upload-bar').style.width = (p * 100).toFixed(1) + '%';
   $('upload-text').textContent = `${Math.floor(p * 100)}%  (${mb(done)} / ${mb(total)} MB)`;
 }
+// 送影片的一段 (從 offset 開始的 blob); 網路中斷時等一下再重送, 最多試 RETRY 次; 伺服器回錯誤就直接丟出
+async function sendChunkWithRetry(name, id, blob, offset, last, total) {
+  for (let attempt = 1; ; attempt++) {
+    const form = new FormData();
+    form.append('file', blob, name);
+    form.append('name', name);
+    form.append('upload_id', id);
+    form.append('offset', offset);
+    form.append('last', last);
+    try {
+      return await sendChunk(form, sent => showProgress(offset + Math.min(sent, blob.size), total));
+    } catch (err) {
+      if (!err.network || attempt >= RETRY) throw err;
+      $('upload-text').textContent += `  網路中斷,重試第 ${attempt} 次…`;
+      await new Promise(r => setTimeout(r, 2000 * attempt));
+    }
+  }
+}
 async function upload(e) {
   e.preventDefault();
   const file = e.target.elements.file.files[0];
@@ -73,22 +91,7 @@ async function upload(e) {
     let offset = 0, res;
     do {
       const blob = file.slice(offset, offset + CHUNK), last = offset + blob.size >= total;
-      for (let attempt = 1; ; attempt++) {
-        const form = new FormData();
-        form.append('file', blob, file.name);
-        form.append('name', file.name);
-        form.append('upload_id', id);
-        form.append('offset', offset);
-        form.append('last', last);
-        try {
-          res = await sendChunk(form, sent => showProgress(offset + Math.min(sent, blob.size), total));
-          break;
-        } catch (err) {
-          if (!err.network || attempt >= RETRY) throw err;
-          $('upload-text').textContent += `  網路中斷,重試第 ${attempt} 次…`;
-          await new Promise(r => setTimeout(r, 2000 * attempt));
-        }
-      }
+      res = await sendChunkWithRetry(file.name, id, blob, offset, last, total);
       offset += blob.size;
       showProgress(offset, total);
     } while (offset < total);
@@ -111,9 +114,9 @@ const canvas = $('gt-canvas');
 const ctx = canvas.getContext('2d');
 const seek = $('gt-seek');
 const msgEl = $('gt-msg');
-let current = null, fps = 30, box = null, drag = null, items = [];   // box: 原始影片像素座標 [x1, y1, x2, y2]
+let current = null, fps = 30, box = null, drag = null, gtImgs = [];   // box: 原始影片像素座標 [x1, y1, x2, y2]
 
-function msg(text, ok) { msgEl.textContent = text; msgEl.style.color = ok ? 'var(--ok)' : 'var(--bad)'; }
+function showGtMsg(text, ok) { msgEl.textContent = text; msgEl.style.color = ok ? 'var(--ok)' : 'var(--bad)'; }
 const scale = () => video.videoWidth / canvas.width;              // 畫面座標 → 原始影片座標
 const frameTime = frameIdx => (frameIdx - 0.5) / fps;             // frame_idx 從 1 開始, 取那一幀的中間時間
 
@@ -124,7 +127,7 @@ function openGt(name, videoFps) {
   video.src = videoUrl(name);
   $('gt-video-name').textContent = name;
   panel.hidden = false;
-  msg('');
+  showGtMsg('');
   loadList();
   panel.scrollIntoView({behavior: 'smooth'});
 }
@@ -148,7 +151,7 @@ function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!video.videoWidth) return;
   // 這一幀已經標註過的框 (綠色虛線)
-  items.filter(i => Math.abs(frameTime(i.frame_idx) - video.currentTime) < 0.6 / fps)
+  gtImgs.filter(i => Math.abs(frameTime(i.frame_idx) - video.currentTime) < 0.6 / fps)
        .forEach(i => strokeBox(i.bbox, '#22c55e', true));
   if (box) strokeBox(box, '#ef4444', false);
 }
@@ -196,15 +199,15 @@ document.addEventListener('keydown', e => {
 $('gt-clear').addEventListener('click', () => { box = null; draw(); });
 $('gt-capture').addEventListener('click', async () => {
   video.pause();
-  if (!box) { msg('先在畫面上拖曳框出違規的人或車'); return; }
+  if (!box) { showGtMsg('先在畫面上拖曳框出違規的人或車'); return; }
   const type = $('gt-type').value;
   try {
     const data = await api('api/gt-imgs', {method: 'POST',
       json: {video: current, time: video.currentTime, bbox: box, gt_ans: type}});
     box = null;
-    msg(`已儲存: ${TYPES[type]} @ ${data.time_sec} 秒`, true);
+    showGtMsg(`已儲存: ${TYPES[type]} @ ${data.time_sec} 秒`, true);
     loadList();
-  } catch (err) { msg('儲存失敗: ' + err.message); }
+  } catch (err) { showGtMsg('儲存失敗: ' + err.message); }
 });
 
 async function loadList() {
@@ -212,18 +215,18 @@ async function loadList() {
   try {
     const data = await api('api/img/video/' + encodeURIComponent(name));
     if (name !== current) return;   // 載入期間換了影片
-    items = data;
+    gtImgs = data;
   } catch (err) {
-    if (name === current) msg('載入已標註畫面失敗, 請重新整理');
+    if (name === current) showGtMsg('載入已標註畫面失敗, 請重新整理');
     return;
   }
-  $('gt-count').textContent = items.length;
+  $('gt-count').textContent = gtImgs.length;
   document.querySelectorAll('button.gt-open').forEach(b => {
-    if (b.dataset.video === name) b.querySelector('.gt-n').textContent = items.length;
+    if (b.dataset.video === name) b.querySelector('.gt-n').textContent = gtImgs.length;
   });
   const list = $('gt-list');
   list.replaceChildren();
-  for (const i of items) {
+  for (const i of gtImgs) {
     const div = document.createElement('div');
     div.className = 'gt-item';
     setHtml(div, html`<img loading="lazy" src="api/gt-imgs/${i.iid}/image">
@@ -236,7 +239,7 @@ async function loadList() {
       if (!confirm('刪除這張標註畫面? (實驗的比對結果也會一起刪除)')) return;
       try {
         await api('api/delete/gt-imgs', {method: 'POST', json: {ids: [i.iid]}});
-      } catch (err) { msg('刪除失敗: ' + err.message); return; }
+      } catch (err) { showGtMsg('刪除失敗: ' + err.message); return; }
       loadList();
     };
     list.appendChild(div);
