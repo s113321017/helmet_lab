@@ -3,7 +3,6 @@
 const EXP_ID = parseInt(qs('id'), 10);
 let META, TYPES, LABELS;
 
-const isActive = exp => exp.status === 'running' || exp.status === 'queued';
 const fileUrl = name => `api/experiments/${EXP_ID}/files/${encPath(name)}`;
 const norm = s => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 function truncate(s, n) { return s.length > n + 5 ? s.slice(0, n - 3) + '...' : s; }
@@ -140,12 +139,6 @@ function renderGt(metrics, predictions) {
       </table>
       </div>`
     : html`<div class="muted">這支影片還沒有標註畫面,到「影片與真值」點影片框出違規畫面。</div>`}`);
-}
-
-function paramText(v) {
-  if (v === undefined || v === null) return '–';
-  if (typeof v === 'boolean') return v ? 'True' : 'False';
-  return String(v);
 }
 
 function renderInfo(exp, first) {

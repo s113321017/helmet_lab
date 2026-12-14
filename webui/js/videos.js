@@ -1,6 +1,5 @@
 // 影片與真值頁: 上傳影片、填每種違規的實際數量 (算 recall), 暫停影片框出違規存成標註畫面
 let TYPES = {};
-const videoUrl = name => 'api/videos/file/' + encodeURIComponent(name);
 
 // ---------- 影片列表 + 真值 ----------
 async function loadVideos() {
@@ -97,6 +96,7 @@ async function upload(e) {
     e.target.reset();
     await loadVideos();
   } catch (err) {
+    console.error('上傳失敗', file.name, err);
     notify(err.status === 413 ? '檔案太大,伺服器 (或反向代理) 拒絕上傳' : '上傳失敗: ' + err.message, 'error');
   } finally {
     btn.disabled = false;

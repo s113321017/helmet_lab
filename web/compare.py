@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from core import db, metrics
 from core.pipeline import DEFAULT_PARAMS, VIOLATION_TYPES, plate_status
 
-from .common import STATUS_TEXT, ApiError, selected_experiments, csv_response
+from .common import ApiError, selected_experiments, csv_response, status_text
 
 router = APIRouter(tags=["compare"])
 
@@ -60,7 +60,7 @@ def compare(request: Request):
     diff_keys = params_diff_keys(exps)
     return {
         "rows": [{"exp": {k: e[k] for k in ("id", "name", "video", "status", "params", "avg_ms_per_frame")}
-                          | {"status_text": STATUS_TEXT.get(e["status"], e["status"])},
+                          | {"status_text": status_text(e["status"])},
                   "metrics": m} for e, m in rows],
         "diff_keys": diff_keys, "ids": ",".join(str(e["id"]) for e in exps),
         "chart": chart_data(rows, diff_keys),

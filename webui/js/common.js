@@ -49,6 +49,16 @@ function pct(v) { return v == null ? '–' : (v * 100).toFixed(1) + '%'; }
 function qs(name) { return new URLSearchParams(location.search).get(name); }
 // 檔案路徑放進網址: 每一段各自編碼, 保留 /
 function encPath(p) { return String(p).split('/').map(encodeURIComponent).join('/'); }
+// test_videos/ 裡的原始影片 (預覽、標註用)
+function videoUrl(name) { return 'api/videos/file/' + encodeURIComponent(name); }
+// 參數值顯示成文字 (沒有值 = –, 布林值跟 Python 一樣寫 True / False)
+function paramText(v) {
+  if (v === undefined || v === null) return '–';
+  if (typeof v === 'boolean') return v ? 'True' : 'False';
+  return String(v);
+}
+// 實驗還在排隊或執行中 (要輪詢進度)
+function isActive(exp) { return exp.status === 'queued' || exp.status === 'running'; }
 
 // ---------- 呼叫 API ----------
 // 回傳 JSON (204 回傳 null); 失敗丟 Error (message = 後端的 error 訊息)
@@ -64,12 +74,14 @@ async function api(path, {method = 'GET', json, form} = {}) {
   try {
     res = await fetch(path, opts);
   } catch (err) {
+    console.error(`${method} ${path} 連不到伺服器`, err);
     throw new Error('連不到伺服器');
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
     const err = new Error((data && data.error) || `伺服器錯誤 (HTTP ${res.status})`);
     err.status = res.status;
+    console.error(`${method} ${path} → HTTP ${res.status}`, data ?? err.message);
     throw err;
   }
   return data;

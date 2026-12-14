@@ -19,6 +19,11 @@ VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv")
 STATUS_TEXT = {"queued": "排隊中", "running": "執行中", "done": "完成", "stopped": "已停止", "failed": "失敗"}
 
 
+def status_text(status):
+    """實驗狀態的中文 (不認得的狀態原樣回傳)"""
+    return STATUS_TEXT.get(status, status)
+
+
 class ApiError(Exception):
     """API 的錯誤: 回傳 {"error": message} 和 HTTP 狀態碼 (處理方式在 web/main.py), 網頁直接顯示 message"""
 

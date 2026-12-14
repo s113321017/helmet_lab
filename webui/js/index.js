@@ -31,7 +31,7 @@ function fieldInput(spec, form) {
 function renderForm(meta, form) {
   setHtml($('video-picks'), form.videos.length ? form.videos.map(v => html`
     <label class="video-pick">
-      <video class="hover-preview" muted playsinline preload="metadata" src="api/videos/file/${encodeURIComponent(v)}#t=0.1"></video>
+      <video class="hover-preview" muted playsinline preload="metadata" src="${videoUrl(v)}#t=0.1"></video>
       <span><input type="checkbox" name="videos" value="${v}" ${form.prefill_videos.includes(v) ? raw('checked') : ''}> ${v}</span>
     </label>`) : html`<span class="muted">test_videos/ 裡沒有影片</span>`);
   bindHoverPreview($('video-picks'));

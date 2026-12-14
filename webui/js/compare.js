@@ -105,12 +105,16 @@ function renderChart(view) {
     hit.addEventListener('pointerleave', off); hit.addEventListener('focus', on); hit.addEventListener('blur', off);
   });
 }
+// 建一個有表頭的空表格, 回傳 [table, tbody]
+function makeTable(headers) {
+  const table = document.createElement('table'), head = table.createTHead().insertRow();
+  headers.forEach(h => { const th = document.createElement('th'); th.textContent = h; head.appendChild(th); });
+  return [table, table.createTBody()];
+}
 function renderTable(series) {
   const host = document.getElementById('viz-table');
   host.replaceChildren();
-  const table = document.createElement('table'), head = table.createTHead().insertRow();
-  ['實驗', '影片', ...series.map(s => s.name)].forEach(h => { const th = document.createElement('th'); th.textContent = h; head.appendChild(th); });
-  const body = table.createTBody();
+  const [table, body] = makeTable(['實驗', '影片', ...series.map(s => s.name)]);
   EXPS.forEach(e => {
     const r = body.insertRow();
     [expLabel(e), e.video].forEach(v => r.insertCell().textContent = v);
@@ -124,9 +128,7 @@ function renderPlates(view) {
   host.replaceChildren();
   host.hidden = view !== 'plate';
   if (view !== 'plate') return;
-  const table = document.createElement('table'), head = table.createTHead().insertRow();
-  ['實驗', '違規', '車牌 (修正後)', 'OCR 原始', '信心', '格式'].forEach(h => { const th = document.createElement('th'); th.textContent = h; head.appendChild(th); });
-  const body = table.createTBody();
+  const [table, body] = makeTable(['實驗', '違規', '車牌 (修正後)', 'OCR 原始', '信心', '格式']);
   EXPS.forEach(e => e.plate.list.forEach(p => {
     const r = body.insertRow();
     [expLabel(e), p.type, p.fixed || '–', p.raw || '–', p.conf == null ? '–' : p.conf.toFixed(2), p.clean ? '正常' : '異常']
@@ -175,11 +177,6 @@ function renderSummary(data, violationTypes) {
         <td class="num" title="${m.img.hit} / ${m.img.judged}">${pct(m.img.hit_rate)}</td>
         <td class="num">${fmt(e.avg_ms_per_frame)}</td>
       </tr>`)}</tbody>`);
-}
-function paramText(v) {
-  if (v === undefined || v === null) return '–';
-  if (typeof v === 'boolean') return v ? 'True' : 'False';
-  return String(v);
 }
 
 start(async ({meta}) => {

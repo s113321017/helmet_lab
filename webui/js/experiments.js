@@ -1,8 +1,6 @@
 // 實驗紀錄頁: 列出所有實驗, 勾選後比較 / 匯出 / 刪除; 有排隊或執行中的實驗時每 2 秒更新狀態
 let TYPES = {};
 
-const isActive = e => e.status === 'queued' || e.status === 'running';
-
 function rowHtml(e) {
   return html`
     <td><input type="checkbox" name="id" value="${e.id}"></td>

@@ -30,11 +30,16 @@ def load_file_settings():
     return {k: v for k, v in read_json(SETTINGS_PATH, {}).items() if valid_file(k, v)}
 
 
+def _update_settings(**values):
+    """改設定檔裡的幾個值, 其他的保留"""
+    write_json(SETTINGS_PATH, {**read_json(SETTINGS_PATH, {}), **values})
+
+
 def save_file_setting(key, path):
     """只存副檔名正確、而且存在的檔案"""
     if not valid_file(key, path):
         return False
-    write_json(SETTINGS_PATH, {**read_json(SETTINGS_PATH, {}), key: path})
+    _update_settings(**{key: path})
     return True
 
 
@@ -44,7 +49,7 @@ def default_calib_name():
 
 
 def save_default_calib(name):
-    write_json(SETTINGS_PATH, {**read_json(SETTINGS_PATH, {}), "default_calib": name})
+    _update_settings(default_calib=name)
 
 
 def model_choices():

@@ -15,7 +15,7 @@ from core import db, metrics
 from core.pipeline import DEFAULT_PARAMS, PARAM_SPECS, normalize_params, plate_status
 
 from . import jobs
-from .common import STATUS_TEXT, ApiError, list_videos, get_experiment_or_404, selected_ids, file_in
+from .common import ApiError, list_videos, get_experiment_or_404, selected_ids, file_in, status_text
 from .settings import FILE_KEYS, MULTI_KEYS, load_file_settings, save_file_setting, model_choices
 from .calibration import current_calib_name
 
@@ -23,6 +23,12 @@ router = APIRouter(tags=["experiments"])
 
 MAX_EXPERIMENTS_PER_SUBMIT = 100
 MAX_NAME_LEN = 100
+
+
+def check_name(name):
+    """實驗名稱太長就回錯誤"""
+    if len(name) > MAX_NAME_LEN:
+        raise ApiError(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
 
 
 def parse_param_form(form):
@@ -81,7 +87,7 @@ def sweep_label(key, value):
 def summary(e, counts):
     """列表和輪詢用的實驗摘要"""
     return {"id": e["id"], "name": e["name"], "batch": e["batch"], "video": e["video"], "status": e["status"],
-            "status_text": STATUS_TEXT.get(e["status"], e["status"]), "progress": e["progress"] or 0,
+            "status_text": status_text(e["status"]), "progress": e["progress"] or 0,
             "counts": counts.get(e["id"], {}), "elapsed_sec": e["elapsed_sec"], "error": e["error"],
             "created_at": e["created_at"]}
 
@@ -117,8 +123,7 @@ def _create_experiments(form):
         raise ApiError(f"一次會建立 {total} 個實驗,超過上限 {MAX_EXPERIMENTS_PER_SUBMIT},請減少掃描值")
 
     base_name = form.get("name", "").strip()
-    if len(base_name) > MAX_NAME_LEN:
-        raise ApiError(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
+    check_name(base_name)
     base_name = base_name or datetime.now().strftime("實驗 %m/%d %H:%M")
     # 有填批次名稱就用 (只建一個實驗也歸進去, 可以補跑到舊批次); 沒填而且建多個實驗才自動用日期時間
     batch = form.get("batch", "").strip() or (datetime.now().strftime("%Y-%m-%d %H:%M") if total > 1 else None)
@@ -161,7 +166,7 @@ def experiment_detail(exp_id: int):
         with open(exp["log"], encoding="utf-8") as f:
             log_text = "".join(f.readlines()[-300:])
     exp = {k: v for k, v in exp.items() if k != "log"}   # log 是伺服器上的路徑, 不用給網頁
-    return {"exp": {**exp, "status_text": STATUS_TEXT.get(exp["status"], exp["status"])},
+    return {"exp": {**exp, "status_text": status_text(exp["status"])},
             "violations": violations, "tracks": db.list_tracks(exp_id),
             "metrics": metrics.compute_metrics(exp, violations), "predictions": db.list_predictions(exp_id),
             "log_text": log_text}
@@ -210,8 +215,7 @@ class NotesBody(BaseModel):
 @router.post("/experiments/{exp_id}/notes")
 def save_notes(exp_id: int, body: NotesBody):
     get_experiment_or_404(exp_id)
-    if len(body.name) > MAX_NAME_LEN:
-        raise ApiError(f"實驗名稱最多 {MAX_NAME_LEN} 個字")
+    check_name(body.name)
     db.update_experiment(exp_id, notes=body.notes, name=body.name)
     return {"ok": True}
 
