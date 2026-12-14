@@ -54,11 +54,11 @@ function loadImage(src, label) {
 }
 $('btn-frame').onclick = async () => {// 從測試影片截圖
   const v = $('src-video').value, t = parseFloat($('src-t').value) || 0;
-  if (!v) return alert('test_videos/ 裡沒有影片');
+  if (!v) return notify('test_videos/ 裡沒有影片', 'error');
   try {
     await loadImage(`api/calibration/frame?video=${encodeURIComponent(v)}&t=${t}&_=${Date.now()}`, `${v} @ ${t}s`);
     startCalib();
-  } catch (e) { alert('截取失敗,秒數可能超過影片長度'); }
+  } catch (e) { console.error('截取畫面失敗', v, t, e); notify('截取失敗,秒數可能超過影片長度', 'error'); }
 };
 $('src-file').onchange = e => {//從電腦上傳圖片
   const f = e.target.files[0];
@@ -198,7 +198,7 @@ function chooseCandidate(i) {
   if (!c || placed()) return;
   $('snap-msg').textContent = `已選候選線 ${i + 1} (${KIND_NAMES[c.kind] || c.kind})`;
   clearCandidates();
-  if (!finishLine(c.a, c.b)) alert('這條候選線對不到第一條線的高度,請自己拉第二條線');
+  if (!finishLine(c.a, c.b)) notify('這條候選線對不到第一條線的高度,請自己拉第二條線', 'error');
   renderRows(); updateHint(); draw();
 }
 document.addEventListener('keydown', e => {
@@ -369,7 +369,7 @@ $('btn-save-test').onclick = async () => {
   let data;
   try {
     data = await api(`api/calibrations/${encodeURIComponent(calib.name)}/tests`, {method: 'POST', json: body});
-  } catch (e) { return alert('儲存失敗: ' + e.message); }
+  } catch (e) { return notify('儲存失敗: ' + e.message, 'error'); }
   calib.tests = data.tests; renderTests();
   testPts = []; $('t-actual').value = ''; $('t-note').value = ''; updateTest(); draw();
   refreshRecords();
@@ -469,7 +469,7 @@ async function endPointer() {
       const r = await requestSnap(a, b, false);   // 第二條線只用方向, 貼齊後由 finishLine 放到第一條線兩端的正對面
       if (r && r.ok) [a, b] = [r.a, r.b];
     }
-    if (!finishLine(a, b)) alert('第二條線要沿著道路方向拉 (不能是水平線)');   // 幾乎水平對不到第一條線的高度
+    if (!finishLine(a, b)) notify('第二條線要沿著道路方向拉 (不能是水平線)', 'error');   // 幾乎水平對不到第一條線的高度
     renderRows(); updateHint(); draw();
     if (first) findCandidates();
   } else if (drag) {
@@ -645,13 +645,13 @@ $('records-body').addEventListener('click', async e => {
   if (!b) return;
   if (b.dataset.default) {
     try { await api('api/calibrations/default', {method: 'POST', json: {name: b.dataset.default}}); }
-    catch (err) { return alert('設定失敗: ' + err.message); }
+    catch (err) { return notify('設定失敗: ' + err.message, 'error'); }
     refreshRecords();
   } else if (b.dataset.delete) {
     const name = b.dataset.delete;
     if (!confirm(`確定刪除標定「${name}」和參考圖?刪除後無法復原。\n如果它是目前的預設標定,建立實驗會改用最新的一筆。`)) return;
     try { await api('api/delete/calibrations', {method: 'POST', json: {ids: [name]}}); }
-    catch (err) { return alert('刪除失敗: ' + err.message); }
+    catch (err) { return notify('刪除失敗: ' + err.message, 'error'); }
     if (calib && calib.name === name) { location.href = 'calibration.html'; return; }   // 正在測試的那筆被刪了
     refreshRecords();
   }
@@ -666,6 +666,6 @@ start(async () => {
       if (!c) throw new Error(`找不到標定「${OPEN_NAME}」`);
       await loadImage(`api/calibrations/${encodeURIComponent(c.name)}/image`, c.source);
       calib = c; startTest();
-    } catch (e) { alert('開啟標定紀錄失敗: ' + e.message); }
+    } catch (e) { notify('開啟標定紀錄失敗: ' + e.message, 'error'); }
   }
 });

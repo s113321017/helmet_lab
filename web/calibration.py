@@ -126,7 +126,8 @@ async def calibration_create(data: dict = Body(...)):
     return await run_in_threadpool(_create_calibration, data)
 
 
-def _create_calibration(data):
+def _parse_points(data):
+    """讀標定點 (畫面座標 + 真實座標, 至少 4 點) 算出矩陣, 回傳 (img_pts, world_pts, matrix)"""
     try:
         img_pts = np.array(data["image_points"], dtype=np.float64)
         world_pts = np.array(data["world_points"], dtype=np.float64)
@@ -137,23 +138,38 @@ def _create_calibration(data):
     matrix, _ = cv2.findHomography(img_pts, world_pts)
     if matrix is None:
         raise ApiError("算不出矩陣, 請確認 4 個點不在同一條直線上")
+    return img_pts, world_pts, matrix
 
+
+def _check_calib_name(data):
+    """標定名稱: 沒填就自動取 H_<時間>; 有填要符合格式而且還沒有人用"""
     name = str(data.get("name") or "").strip()
     if not name:
-        name = _unique_calib_name()
-    elif not _CALIB_NAME.match(name):
+        return _unique_calib_name()
+    if not _CALIB_NAME.match(name):
         raise ApiError("名稱只能用中英文、數字、_、-,最多 80 字")
-    elif db.calibration_exists(name):
+    if db.calibration_exists(name):
         raise ApiError(f"「{name}」已經存在,請換一個名稱")
+    return name
 
+
+def _parse_rect(data):
+    """拉線標定的矩形大小 {"w": 寬, "l": 長} (公尺); 自由點選的標定沒有, 回傳 None"""
     rect = data.get("rect")
-    if rect is not None:
-        try:
-            rect = {"w": float(rect["w"]), "l": float(rect["l"])}
-        except (KeyError, TypeError, ValueError):
-            raise ApiError("矩形資料格式錯誤")
+    if rect is None:
+        return None
+    try:
+        return {"w": float(rect["w"]), "l": float(rect["l"])}
+    except (KeyError, TypeError, ValueError):
+        raise ApiError("矩形資料格式錯誤")
 
-    back = cv2.perspectiveTransform(img_pts.reshape(-1, 1, 2), matrix).reshape(-1, 2)
+
+def _create_calibration(data):
+    img_pts, world_pts, matrix = _parse_points(data)
+    name = _check_calib_name(data)
+    rect = _parse_rect(data)
+
+    back =cv2.perspectiveTransform(img_pts.reshape(-1, 1, 2), matrix).reshape(-1, 2)
     errors = np.linalg.norm(back - world_pts, axis=1)
 
     image_file = None
