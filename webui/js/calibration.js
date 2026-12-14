@@ -15,7 +15,11 @@ let calib = null;                         // 存好的標定紀錄 (含 matrix)
 let testPts = [];
 let dashEnds = [];                        // 第一條線貼齊時找到的虛線端點 (畫在圖上): {p: [x, y], used: 有沒有被吸住}
 let imageUrl = null, snapSeq = 0;         // 貼齊用的參考圖 (第一次貼齊時才產生); snapSeq 擋掉過期的回應
+let candidates = [], candSeq = 0;         // 第二條線的候選 [{a, b, kind, score}]; candSeq 擋掉過期的回應
+let hoverCand = -1;                       // 滑鼠移到哪一條候選線上 (畫粗一點)
 const SNAP_RADIUS = 40;                   // 端點吸附範圍 (螢幕上的 px)
+const CAND_COLORS = ['#00e676', '#29b6f6', '#ff4081'];
+const KIND_NAMES = {white: '白線', yellow: '黃線', red: '紅線'};
 
 function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 function setMode(m) {
@@ -31,6 +35,7 @@ function updateHint() {
     : mode !== 'calib' ? ''
     : !rectMode ? '自由點選:依序點選標定點,已經點的點可以直接拖動;點錯可按「復原上一點」'
     : placed() ? '拖端點或線中間的方塊微調 (不會再自動吸附);點選端點會出現放大鏡,點畫面空白處取消選取'
+    : rows[0] && rows[0].px != null && candidates.length ? `第二條線:點選畫面上的候選線 (或按 1–${candidates.length}),或自己沿另一條平行的標線拉`
     : rows[0] && rows[0].px != null ? '第二條線:沿著另一條平行的標線 (例如白線) 按住拖拉,長短不拘'
     : '第一條線:沿著有長度依據的標線 (例如黃色虛線) 按住拖拉,起點和終點拉到虛線段的頭或尾附近';
 }
@@ -158,6 +163,57 @@ async function snapFirstLine(a, b) {
   else $('snap-msg').textContent += ';兩端都吸到虛線端點';
   return out;
 }
+// ---------- 第二條線候選 (演算法在後端 core/calib_candidates.py) ----------
+// 第一條線拉好後自動找: 跟第一條線往遠處收攏、而且貼得上標線的線, 最多 3 條畫在圖上給使用者點選
+function clearCandidates() { candidates = []; hoverCand = -1; candSeq++; }
+async function findCandidates() {
+  clearCandidates();
+  if (!$('snap-on').checked || rows[0].px == null) return;
+  const seq = candSeq, msg = $('snap-msg'), base = msg.textContent;
+  msg.textContent = base + ';尋找第二條線候選…';
+  imageUrl = imageUrl || imageDataUrl();
+  let found = [];
+  try {
+    found = (await api('api/calibration/candidates', {method: 'POST',
+      json: {image: imageUrl, a: [rows[0].px, rows[0].py], b: [rows[2].px, rows[2].py]}})).candidates;
+  } catch (e) { found = []; }
+  if (seq !== candSeq || placed()) return;   // 這段時間又重拉、拖動了第一條線, 或已經自己拉好第二條線
+  candidates = found;
+  msg.textContent = base + (found.length ? `;找到 ${found.length} 條候選線,點選或按數字鍵選擇`
+                                         : ';沒有找到候選線,請自己拉第二條線');
+  updateHint(); draw();
+}
+function distToSeg(p, a, b) {
+  const d = [b[0] - a[0], b[1] - a[1]], len2 = d[0] ** 2 + d[1] ** 2;
+  const t = len2 ? clamp(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2, 0, 1) : 0;
+  return Math.hypot(p[0] - a[0] - t * d[0], p[1] - a[1] - t * d[1]);
+}
+function hitCandidate(x, y) {   // 螢幕上 12 px 內算點到; 回傳索引, 沒點到回傳 -1
+  let best = -1, bd = 12 * screenPx();
+  candidates.forEach((c, i) => { const d = distToSeg([x, y], c.a, c.b); if (d < bd) { best = i; bd = d; } });
+  return best;
+}
+function chooseCandidate(i) {
+  const c = candidates[i];
+  if (!c || placed()) return;
+  $('snap-msg').textContent = `已選候選線 ${i + 1} (${KIND_NAMES[c.kind] || c.kind})`;
+  clearCandidates();
+  if (!finishLine(c.a, c.b)) alert('這條候選線對不到第一條線的高度,請自己拉第二條線');
+  renderRows(); updateHint(); draw();
+}
+document.addEventListener('keydown', e => {
+  if (mode !== 'calib' || !candidates.length || e.target.closest('input, textarea, select')) return;
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= candidates.length) { e.preventDefault(); chooseCandidate(n - 1); }
+});
+function drawCandidates(s) {
+  candidates.forEach((c, i) => {
+    const color = CAND_COLORS[i % CAND_COLORS.length];
+    line(c.a, c.b, color, (i === hoverCand ? 6 : 3.5) * s, i === hoverCand ? [] : [10 * s, 6 * s]);
+    marker((c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2, color, `${i + 1} ${KIND_NAMES[c.kind] || ''}`);
+  });
+}
+
 function enterRect() {
   // 從自由點選回來: 前 4 個點都點過就沿用當矩形的角, 否則重新畫
   const done = rows.filter(r => r.px != null);
@@ -180,6 +236,7 @@ $('btn-rect-mode').onclick = enterRect;
 // ---------- 標定 ----------
 function startCalib() {
   calib = null; testPts = []; selected = null; $('calib-name').value = '';   // 檔名不能重複, 每次標定重填
+  clearCandidates();
   rows = Array.from({length: 4}, () => ({label: '', x: null, y: null, px: null, py: null}));
   if (rectMode) syncWorld(); else renderRows();
   setMode('calib');
@@ -203,6 +260,7 @@ function renderRows() {
 }
 function clearPoints() {
   rows.forEach(r => r.px = r.py = null); selected = null; dashEnds = []; $('snap-msg').textContent = '';
+  clearCandidates();
   renderRows(); updateHint(); draw();
 }
 $('btn-add-row').onclick = () => {
@@ -360,9 +418,14 @@ cv.addEventListener('pointerdown', e => {
   suppressClick = false;
   if (mode !== 'calib') return;
   const [x, y] = canvasPoint(e), h = hitHandle(x, y);
+  const ci = h ? -1 : hitCandidate(x, y);
   if (h) {
     drag = {idx: h.idx, last: [x, y]};
     selected = h.idx.length === 1 ? h.idx[0] : null;
+  } else if (ci >= 0) {
+    e.preventDefault(); suppressClick = true;
+    chooseCandidate(ci);
+    return;
   } else if (rectMode && !placed()) {
     drawing = {a: [x, y], b: [x, y]};
   } else {
@@ -383,7 +446,9 @@ cv.addEventListener('pointermove', e => {
     drag.idx.forEach(i => { rows[i].px = clamp(rows[i].px + dx, 0, cv.width); rows[i].py = clamp(rows[i].py + dy, 0, cv.height); });
     draw();
   } else if (mode === 'calib') {
-    cv.style.cursor = hitHandle(x, y) ? 'move' : 'crosshair';
+    const h = hitHandle(x, y);
+    hoverCand = h ? -1 : hitCandidate(x, y);
+    cv.style.cursor = h ? 'move' : hoverCand >= 0 ? 'pointer' : 'crosshair';
     draw();
   } else if (mode === 'test') {
     draw();
@@ -396,16 +461,20 @@ async function endPointer() {
     drawing = null;
     // 拖太短 (或只是點一下) 不算
     if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 10 * screenPx()) { draw(); return; }
-    if (rows[0].px == null) {
+    const first = rows[0].px == null;
+    if (first) {
       [a, b] = await snapFirstLine(a, b);
     } else {
+      clearCandidates();                          // 自己拉第二條線: 候選線不用了
       const r = await requestSnap(a, b, false);   // 第二條線只用方向, 貼齊後由 finishLine 放到第一條線兩端的正對面
       if (r && r.ok) [a, b] = [r.a, r.b];
     }
     if (!finishLine(a, b)) alert('第二條線要沿著道路方向拉 (不能是水平線)');   // 幾乎水平對不到第一條線的高度
     renderRows(); updateHint(); draw();
+    if (first) findCandidates();
   } else if (drag) {
     drag = null; renderRows(); draw();   // 拖曳微調照放的位置, 不再自動吸附
+    if (rectMode && !placed() && rows[0].px != null) findCandidates();   // 第一條線動過, 候選線重找
   }
 }
 cv.addEventListener('pointerup', endPointer);
@@ -519,6 +588,7 @@ function draw() {
   } else if (mode === 'calib' && rectMode) {
     // 拉線中: 已經拉好的第一條線 + 正在拉的這條
     if (rows[0].px != null) {
+      if (!drawing) drawCandidates(s);
       line([rows[0].px, rows[0].py], [rows[2].px, rows[2].py], '#e33', 3 * s);
       [0, 2].forEach(i => marker(rows[i].px, rows[i].py, i === selected ? '#ffb000' : '#e33', String(i + 1)));
     }

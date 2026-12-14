@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from core import db
 from core.calib_snap import snap_line
+from core.calib_candidates import find_second_lines
 
 from .common import ApiError, list_videos, video_path, read_frame, remove_file, file_in
 from .settings import default_calib_name, save_default_calib
@@ -85,6 +86,23 @@ def calibration_snap(body: SnapBody):
     if frame is None:
         raise ApiError("圖片格式錯誤")
     return snap_line(frame, body.a, body.b, dashed=body.dashed)
+
+
+class CandidatesBody(BaseModel):
+    image: str
+    a: list[float]
+    b: list[float]
+
+
+@router.post("/calibration/candidates")
+def calibration_candidates(body: CandidatesBody):
+    """第一條線 a→b 拉好之後, 找出可以當第二條線的標線 (最多 3 條, 分數高的在前); 演算法在 core/calib_candidates.py"""
+    if len(body.a) != 2 or len(body.b) != 2:
+        raise ApiError("線段格式錯誤")
+    frame = _decode_image(body.image)
+    if frame is None:
+        raise ApiError("圖片格式錯誤")
+    return {"candidates": find_second_lines(frame, body.a, body.b)}
 
 
 # ===== 標定紀錄 =====
