@@ -1,10 +1,38 @@
-# 本機設定 / 密碼
+# 本機設定 / 密碼 (.env.local、.env.production 之類也忽略, 只保留範例設定檔)
 .env
+.env.*
+!.env.example
 
 # Python
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
+
+# Python 虛擬環境 (目前用 conda 不會產生, 改用 venv 時才會有)
+.venv/
+venv/
+
+# 測試、覆蓋率、型別檢查、ruff 的產物
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# FastAPI / Uvicorn log
+*.log
+logs/
+
+# PostgreSQL 備份 (資料庫本身在 C:\Users\acer\pgdata\helmet, 不在專案裡)
+*.dump
+*.backup
+*.sql.gz
+
+# 作業系統產生的檔案
+Thumbs.db
+Desktop.ini
+.DS_Store
 
 # 編輯器
 .vscode/
