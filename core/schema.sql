@@ -1,5 +1,5 @@
 -- helmet_lab 資料庫結構: 資料表、索引、VIEW、FUNCTION
--- core/db.py 的 init_db() 每次啟動都會執行這個檔案; 全部都是 IF NOT EXISTS / CREATE OR REPLACE / 先刪再建,
+-- 用 python -m core.db init 執行 (helmet_owner 帳號, 改了這個檔案之後要跑一次); 全部都是 IF NOT EXISTS / CREATE OR REPLACE / 先刪再建,
 -- 重複執行不會出錯, 也不會動到已經存在的資料
 
 CREATE TABLE IF NOT EXISTS batch (

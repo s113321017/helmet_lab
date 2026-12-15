@@ -107,7 +107,8 @@ cp .env.example .env
 
 | 變數 | 說明 |
 |---|---|
-| `DATABASE_URL` | PostgreSQL 連線字串（必填） |
+| `DATABASE_URL` | 網站用的 PostgreSQL 連線字串（必填），帳號用 `helmet_app`（只能讀寫資料） |
+| `DATABASE_OWNER_URL` | 建表 / 改結構用的連線字串，帳號用 `helmet_owner`；只有 `python -m core.db init` 會用到 |
 | `HELMET_MODEL_PATH` | 安全帽模型權重，留空則使用 `runs/detect/train_v2/weights/best.pt` |
 | `PLATE_MODEL_PATH` | 車牌偵測模型權重，留空則使用 `weights/license_plate_detector.pt` |
 | `HOST` / `PORT` | 網頁伺服器位址，預設 `0.0.0.0:7777` |
@@ -174,5 +175,16 @@ YOLO("yolov8s.pt").train(data="AI city Challenge.v1i.yolov8/data.yaml", epochs=3
 | `img` | 從影片切出的單人裁切圖與人工真值 `gt_ans` |
 | `ri` | run 對 img 的預測；用複合外鍵確保 run 和 img 屬於同一支影片 |
 
-資料表、VIEW、FUNCTION 定義在 `core/schema.sql`，每次啟動時執行（重複執行不會動到資料）。
+資料表、VIEW、FUNCTION 定義在 `core/schema.sql`。網站啟動時不會建表，只檢查資料表在不在；第一次建立或改了 `schema.sql` 之後，要執行一次（重複執行不會動到資料）：
+
+```bash
+python -m core.db init
+```
+
+資料庫帳號採最小授權（`core/roles.sql`，用 postgres 執行一次）：
+
+| 帳號 | 用途 | 權限 |
+|---|---|---|
+| `helmet_owner` | `python -m core.db init` | 擁有資料表、VIEW、FUNCTION，可以建表、改結構 |
+| `helmet_app` | 網站平常連線 | 只能讀寫資料（SELECT / INSERT / UPDATE / DELETE）、呼叫函式；不能建表、刪表、TRUNCATE、執行系統指令 |
 

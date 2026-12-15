@@ -1,7 +1,9 @@
 """
 PostgreSQL 資料庫: 每次實驗的參數、結果、違規紀錄、人工標註都存在資料庫 helmet_lab
 連線字串從 .env (或環境變數) 的 DATABASE_URL 讀取, 例如 postgresql://postgres:密碼@localhost:5432/helmet_lab
-資料庫結構 (資料表、VIEW、FUNCTION) 在 core/schema.sql, 啟動時由 init_db() 執行; 指標計算在 core/metrics.py
+資料庫結構 (資料表、VIEW、FUNCTION) 在 core/schema.sql, 用 python -m core.db init 套用; 指標計算在 core/metrics.py
+帳號 (最小授權, 見 core/roles.sql): 網站平常用 helmet_app (DATABASE_URL, 只能讀寫資料),
+    建表 / 改結構用 helmet_owner (DATABASE_OWNER_URL, 只有 python -m core.db init 會用到)
 
 資料表:
     batch    批次 (一次送出多個實驗)
@@ -67,14 +69,34 @@ def connect():
     return _pool.connection()
 
 
+def _add_violation_types(conn):
+    conn.cursor().executemany("INSERT INTO type (name) VALUES (%s) ON CONFLICT (name) DO NOTHING",
+                              [(vt,) for vt in VIOLATION_TYPES])
+
+
 def init_db():
+    """網站啟動時呼叫: 確認資料表已經建好 (不會建表, 網站的帳號 helmet_app 沒有建表權限)"""
     os.makedirs(EXPERIMENTS_DIR, exist_ok=True)
+    with connect() as conn:
+        found = conn.execute("SELECT to_regclass('public.run') AS t, to_regclass('public.gt_view') AS v").fetchone()
+        if found["t"] is None or found["v"] is None:
+            raise RuntimeError("資料表還沒建立或不完整, 請先執行: python -m core.db init")
+        _add_violation_types(conn)
+
+
+def apply_schema():
+    """
+    執行 core/schema.sql 建立 / 更新資料表、VIEW、FUNCTION (python -m core.db init)
+    用 .env 的 DATABASE_OWNER_URL (helmet_owner, 資料表的擁有者) 連線; 改了 schema.sql 之後要跑一次
+    """
+    url = env("DATABASE_OWNER_URL")
+    if not url:
+        raise RuntimeError("找不到 DATABASE_OWNER_URL, 請在 .env 設定 (helmet_owner 的連線字串)")
     with open(SCHEMA_FILE, encoding="utf-8") as f:
         schema = f.read()
-    with connect() as conn:
+    with psycopg.connect(url) as conn:   # 區塊結束自動 commit; 中途出錯整個 rollback
         conn.execute(schema)
-        conn.cursor().executemany("INSERT INTO type (name) VALUES (%s) ON CONFLICT (name) DO NOTHING",
-                                  [(vt,) for vt in VIOLATION_TYPES])
+        _add_violation_types(conn)
 
 
 _CALIB_POINT_KEYS = ("image_points", "world_points", "point_labels", "reprojected", "errors_m", "image_size",
@@ -351,3 +373,11 @@ def add_prediction(exp_id, iid, pred):
             "INSERT INTO ri (run_id, iid, vid, pred) SELECT run_id, %s, vid, %s FROM run WHERE run_id=%s "
             "ON CONFLICT (run_id, iid) DO UPDATE SET pred = EXCLUDED.pred",
             (iid, Jsonb(pred), exp_id))
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] != ["init"]:
+        raise SystemExit("用法: python -m core.db init   (用 helmet_owner 執行 core/schema.sql)")
+    apply_schema()
+    print("已套用 core/schema.sql")
