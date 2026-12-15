@@ -263,7 +263,8 @@ async function headAction(act) {
       location.href = 'experiments.html';
     } else if (act === 'delete') {
       if (!confirm('確定刪除這個實驗?')) return;
-      notifyNext((await api('api/delete/experiments', {method: 'POST', json: {ids: [EXP_ID]}})).message);
+      await api(`api/experiments/${EXP_ID}`, {method: 'DELETE'});
+      notifyNext(`已刪除實驗 #${EXP_ID}`);
       location.href = 'experiments.html';
     }
   } catch (err) { notify(err.message, 'error'); }
@@ -310,7 +311,7 @@ start(async ({meta}) => {
   $('notes-form').addEventListener('submit', async e => {
     e.preventDefault();
     try {
-      await api(`api/experiments/${EXP_ID}/notes`, {method: 'POST', json: {name: $('notes-name').value, notes: $('notes-text').value}});
+      await api(`api/experiments/${EXP_ID}`, {method: 'PUT', json: {name: $('notes-name').value, notes: $('notes-text').value}});
       notify('已儲存名稱與筆記');
       renderHead((await loadDetail()).exp);
     } catch (err) { notify('儲存失敗: ' + err.message, 'error'); }

@@ -80,9 +80,17 @@ start(async ({meta}) => {
     const ids = selectedIds();
     if (!ids.length) return notify('先勾選要刪除的實驗', 'error');
     if (!confirm('確定刪除選取的實驗?截圖和紀錄會一起刪除')) return;
-    try {
-      notify((await api('api/delete/experiments', {method: 'POST', json: {ids: ids.map(Number)}})).message);
-    } catch (err) { notify(err.message, 'error'); }
+    // 一個一個送 DELETE; 執行中 (409) 或已經不在 (404) 的記下來最後一起顯示
+    let deleted = 0;
+    const failed = [];
+    for (const id of ids) {
+      try {
+        await api(`api/experiments/${id}`, {method: 'DELETE'});
+        deleted++;
+      } catch (err) { failed.push(`#${id} ${err.message}`); }
+    }
+    if (deleted) notify(`已刪除 ${deleted} 個實驗`);
+    if (failed.length) notify('沒有刪除:\n' + failed.join('\n'), 'error');
     loadExperiments();
   });
   $('exp-body').addEventListener('click', async e => {

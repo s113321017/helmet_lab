@@ -7,7 +7,7 @@ import shutil
 import itertools
 from datetime import datetime
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
@@ -207,23 +207,25 @@ def rerun_experiment(exp_id: int):
     return {"id": new_id, "message": f"已重新排入實驗 #{new_id}"}
 
 
-def delete_experiment(exp_id):
-    """刪除一個實驗 (含輸出檔案); 找不到或執行中的不刪, 回傳 False (API 是 main.py 的 POST /api/delete/experiments)"""
-    exp = db.get_experiment(exp_id)
-    if exp is None or exp["status"] == "running":
-        return False
+@router.delete("/experiments/{exp_id}", status_code=204)
+def delete_experiment(exp_id: int):
+    """刪除一個實驗 (含輸出檔案): 成功回 204, 找不到回 404, 執行中回 409 (要先停止)"""
+    exp = get_experiment_or_404(exp_id)
+    if exp["status"] == "running":
+        raise ApiError("實驗執行中,請先停止再刪除", 409)
     db.delete_experiment(exp_id)
     shutil.rmtree(db.experiment_dir(exp_id), ignore_errors=True)
-    return True
+    return Response(status_code=204)
 
 
-class NotesBody(BaseModel):
-    name: str = ""
-    notes: str = ""
+class ExperimentUpdate(BaseModel):
+    """可以修改的欄位: 名稱和筆記 (PUT 是整筆取代, 兩個都要送)"""
+    name: str
+    notes: str
 
 
-@router.post("/experiments/{exp_id}/notes")
-def save_notes(exp_id: int, body: NotesBody):
+@router.put("/experiments/{exp_id}")
+def update_experiment(exp_id: int, body: ExperimentUpdate):
     get_experiment_or_404(exp_id)
     check_name(body.name)
     db.update_experiment(exp_id, notes=body.notes, name=body.name)

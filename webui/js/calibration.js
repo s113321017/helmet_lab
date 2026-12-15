@@ -650,7 +650,7 @@ $('records-body').addEventListener('click', async e => {
   } else if (b.dataset.delete) {
     const name = b.dataset.delete;
     if (!confirm(`確定刪除標定「${name}」和參考圖?刪除後無法復原。\n如果它是目前的預設標定,建立實驗會改用最新的一筆。`)) return;
-    try { await api('api/delete/calibrations', {method: 'POST', json: {ids: [name]}}); }
+    try { await api(`api/calibrations/${encodeURIComponent(name)}`, {method: 'DELETE'}); }
     catch (err) { return notify('刪除失敗: ' + err.message, 'error'); }
     if (calib && calib.name === name) { location.href = 'calibration.html'; return; }   // 正在測試的那筆被刪了
     refreshRecords();

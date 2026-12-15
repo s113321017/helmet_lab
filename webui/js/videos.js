@@ -238,7 +238,7 @@ async function loadList() {
     delBtn.onclick = async () => {
       if (!confirm('刪除這張標註畫面? (實驗的比對結果也會一起刪除)')) return;
       try {
-        await api('api/delete/gt-imgs', {method: 'POST', json: {ids: [i.iid]}});
+        await api(`api/gt-imgs/${i.iid}`, {method: 'DELETE'});
       } catch (err) { showGtMsg('刪除失敗: ' + err.message); return; }
       loadList();
     };

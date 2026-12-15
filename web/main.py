@@ -14,7 +14,6 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core import db
@@ -96,27 +95,6 @@ def read_view(name: str, column: str, value: str):
     return db.select_view(view, column, value, order)
 
 
-# 刪除共用一支 API: POST /api/delete/{kind}, body {"ids": [...]}; 實際刪除由各模組的函式做
-DELETERS = {
-    "experiments": ("個實驗", experiments.delete_experiment),    # ids = 實驗編號, 執行中的會跳過
-    "gt-imgs": ("張標註畫面", videos.delete_gt_img),            # ids = 標註畫面編號 (iid)
-    "calibrations": ("筆標定", calibration.calibration_delete),  # ids = 標定名稱; 還有實驗在用會回 409
-}
-
-
-class DeleteBody(BaseModel):
-    ids: list[int | str]
-
-
-@app.post("/api/delete/{kind}", tags=["delete"])
-def delete_items(kind: str, body: DeleteBody):
-    if kind not in DELETERS:
-        raise ApiError("沒有這種刪除: " + kind, 404)
-    unit, delete_one = DELETERS[kind]
-    deleted = sum(bool(delete_one(i)) for i in body.ids)
-    skipped = len(body.ids) - deleted
-    return {"deleted": deleted,
-            "message": f"已刪除 {deleted} {unit}" + (f" ({skipped} {unit}執行中或不存在,沒有刪除)" if skipped else "")}
 
 
 # ===== 網頁 (最後才 mount, 不然會攔截上面的 API 路由) =====

@@ -215,9 +215,10 @@ def calibration_add_test(name: str, data: dict = Body(...)):
     return {"tests": tests}
 
 
-def calibration_delete(name):
-    """刪除標定紀錄 (含參考圖); 還有實驗用它測速就不給刪 (run.calid 外鍵也會擋)
-    刪掉的是預設標定時, 建立實驗會改用最新的一筆; API 是 main.py 的 POST /api/delete/calibrations"""
+@router.delete("/calibrations/{name}", status_code=204)
+def calibration_delete(name: str):
+    """刪除標定紀錄 (含參考圖): 成功回 204, 找不到回 404; 還有實驗用它測速就不給刪, 回 409 (run.calid 外鍵也會擋)
+    刪掉的是預設標定時, 建立實驗會改用最新的一筆"""
     calib = load_calibration(name)
     users = db.calibration_users(name)
     if users:
@@ -226,7 +227,7 @@ def calibration_delete(name):
     db.delete_calibration(name)
     if calib.get("image"):
         remove_file(os.path.join(db.CALIB_DIR, calib["image"]))
-    return True
+    return Response(status_code=204)
 
 
 class DefaultBody(BaseModel):

@@ -8,7 +8,7 @@ import re
 import time
 
 import cv2
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, Response, UploadFile
 from pydantic import BaseModel
 
 from core import db
@@ -145,11 +145,14 @@ def add_gt_img(body: GtImg):
     return db.get_img(iid)
 
 
-def delete_gt_img(iid):
-    """刪除一張標註畫面 (含裁切圖); API 是 main.py 的 POST /api/delete/gt-imgs"""
+@router.delete("/gt-imgs/{iid}", status_code=204)
+def delete_gt_img(iid: int):
+    """刪除一張標註畫面 (含裁切圖): 成功回 204, 找不到回 404"""
+    if db.get_img(iid) is None:
+        raise ApiError("找不到這張標註畫面", 404)
     db.delete_img(iid)
     remove_file(os.path.join(GT_IMG_DIR, f"{iid}.jpg"))
-    return True
+    return Response(status_code=204)
 
 
 @router.get("/gt-imgs/{iid}/image")
