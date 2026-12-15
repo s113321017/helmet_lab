@@ -59,8 +59,11 @@ async def http_error(_request: Request, exc: StarletteHTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request: Request, exc: RequestValidationError):
-    fields = ", ".join(".".join(str(p) for p in e["loc"] if p != "body") for e in exc.errors())
-    return JSONResponse({"error": f"資料格式錯誤: {fields}", "detail": exc.errors()}, status_code=422)
+    errors = exc.errors()
+    fields = ", ".join(".".join(str(p) for p in e["loc"] if p != "body") for e in errors)
+    # 不回傳原始輸入 (input): 可能是 bytes 之類轉不成 JSON 的東西, 而且網頁也用不到
+    detail = [{k: v for k, v in e.items() if k in ("loc", "msg", "type")} for e in errors]
+    return JSONResponse({"error": f"資料格式錯誤: {fields or '整個 body'}", "detail": detail}, status_code=422)
 
 
 # ===== API =====
