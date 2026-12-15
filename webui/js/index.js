@@ -17,10 +17,12 @@ function fieldInput(spec, form) {
       html`<option ${value === opt ? raw('selected') : ''}>${opt}</option>`)}</select>`;
   }
   if (key in form.file_keys) {
+    const multi = form.multi_keys.includes(key);
     return html`
       <div class="file-rows">
         <div class="file-row" style="display:flex;gap:6px">
           <input type="text" id="p-${key}" name="${key}" value="${value ?? ''}" data-ext="${form.file_keys[key]}" list="models" style="flex:1">
+          ${multi ? html`<button type="button" class="remove-file" title="移除這個模型">✕</button>` : ''}
         </div>
       </div>
       ${form.multi_keys.includes(key) ? html`<button type="button" class="small add-file">＋ 加入另一個安全帽模型</button>` : ''}`;
@@ -54,6 +56,10 @@ function renderForm(meta, form) {
     </fieldset>`));
 
   document.querySelectorAll('.add-file').forEach(btn => btn.addEventListener('click', () => addFileRow(btn)));
+  document.querySelectorAll('.file-rows').forEach(rows => rows.addEventListener('click', e => {
+    const btn = e.target.closest('.remove-file');
+    if (btn) removeFileRow(rows, btn.closest('.file-row'));
+  }));
 }
 
 // 多加一列模型路徑 (同一個欄位名稱送出多個值 → 每個模型各建一個實驗)
@@ -63,15 +69,19 @@ function addFileRow(btn) {
   const input = row.querySelector('input');
   input.removeAttribute('id');
   input.value = '';
-  input.dataset.extra = '1';
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.textContent = '✕';
-  remove.title = '移除這個模型';
-  remove.onclick = () => row.remove();
-  row.appendChild(remove);
   rows.appendChild(row);
   input.focus();
+}
+
+// 每一列 (包含預設那列) 都能移除; 只剩一列時改成清空, 欄位不會整個不見
+function removeFileRow(rows, row) {
+  if (rows.children.length === 1) {
+    row.querySelector('input').value = '';
+    return;
+  }
+  const id = row.querySelector('input').id;
+  row.remove();
+  if (id) rows.querySelector('input').id = id;   // 欄位標題 (label for) 改指到新的第一列
 }
 
 start(async ({meta}) => {

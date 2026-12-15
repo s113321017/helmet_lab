@@ -1,5 +1,6 @@
 """
 檔案路徑設定 (模型) 和預設相機標定: 建立實驗時存檔, 重新整理頁面或刪除實驗後不會跳回預設
+(模型路徑例外: .env 的預設改過之後, 以 .env 的新值為準)
 GET /api/meta: 網頁共用的常數 (違規類型、狀態文字、參數說明)
 (舊版的「瀏覽…」會在伺服器上跳出檔案總管, 改成架在網路上之後拿掉了: 模型路徑直接輸入或從下拉選)
 """
@@ -27,7 +28,10 @@ def valid_file(key, path):
 
 
 def load_file_settings():
-    return {k: v for k, v in read_json(SETTINGS_PATH, {}).items() if valid_file(k, v)}
+    """上次建立實驗用的模型路徑; 存檔後 .env 的預設改過 (key_env 對不上) 就不用, 改以 .env 為準"""
+    saved = read_json(SETTINGS_PATH, {})
+    return {k: v for k, v in saved.items()
+            if valid_file(k, v) and saved.get(k + "_env") == DEFAULT_PARAMS[k]}
 
 
 def _update_settings(**values):
@@ -36,10 +40,10 @@ def _update_settings(**values):
 
 
 def save_file_setting(key, path):
-    """只存副檔名正確、而且存在的檔案"""
+    """只存副檔名正確、而且存在的檔案; 一併記下當時 .env 的預設, 之後 .env 改了就以 .env 為準"""
     if not valid_file(key, path):
         return False
-    _update_settings(**{key: path})
+    _update_settings(**{key: path, key + "_env": DEFAULT_PARAMS[key]})
     return True
 
 
