@@ -54,8 +54,9 @@ _pool = None
 _pool_lock = threading.Lock()
 
 
-def connect():
-    """從連線池取一條連線; 用法 `with connect() as conn:`, 區塊結束自動 commit 並還給連線池"""
+def connect(timeout=None):
+    """從連線池取一條連線; 用法 `with connect() as conn:`, 區塊結束自動 commit 並還給連線池
+    timeout: 最多等幾秒拿到連線 (None = 連線池預設的 30 秒)"""
     global _pool
     if _pool is None:
         with _pool_lock:
@@ -66,7 +67,17 @@ def connect():
                                        "postgresql://postgres:密碼@localhost:5432/helmet_lab")
                 _pool = ConnectionPool(url, min_size=1, max_size=10, open=True,
                                        kwargs={"row_factory": dict_row})
-    return _pool.connection()
+    return _pool.connection(timeout=timeout)
+
+
+def ping(timeout=3):
+    """/health 用: 資料庫 timeout 秒內連得上、能執行 SELECT 1 就回傳 True"""
+    try:
+        with connect(timeout) as conn:
+            conn.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
 
 
 def _add_violation_types(conn):

@@ -96,6 +96,14 @@ def read_view(name: str, column: str, value: str):
 
 
 
+# 健康檢查: 不用密碼 (web/auth.py 的 PUBLIC_PATHS), 只回狀態, 不透露其他資料
+@app.get("/health", tags=["health"])
+def health():
+    """伺服器和資料庫都正常回 200; 資料庫連不上回 503"""
+    if not db.ping():
+        return JSONResponse({"status": "error", "database": "down"}, status_code=503)
+    return {"status": "ok", "database": "ok"}
+
 
 # ===== 網頁 (最後才 mount, 不然會攔截上面的 API 路由) =====
 class PublicFiles(StaticFiles):
