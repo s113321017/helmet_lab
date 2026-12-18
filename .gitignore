@@ -62,4 +62,5 @@ legacy/
 
 # 文件、本機相機標定結果
 docs/
+DEPLOY.md
 configs/homography_matrix.json

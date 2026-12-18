@@ -136,7 +136,6 @@ ROOT_PATH=/s113321017
 ```
 
 密碼是隨每個請求傳送的，放到網路上一定要經過 https（demo.wke 的反向代理是 https）。
-完整的上線步驟（固定 IP、防火牆、IIS、驗收、疑難排解）見 [DEPLOY.md](DEPLOY.md)。
 背景執行實驗只能有一個程序，所以不能用 `--reload` 或 `--workers` 開多個 worker。
 
 ### 命令列批次處理
