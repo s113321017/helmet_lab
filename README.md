@@ -52,6 +52,7 @@ helmet/
 │   └── css/
 ├── configs/
 │   └── custom_bytetrack.yaml   # 自訂 ByteTrack 參數
+├── tests/                  # API 測試 (pytest, 假資料庫)
 ├── requirements.txt
 └── .env.example            # 環境變數範本
 ```
@@ -149,6 +150,14 @@ python main.py
 - `violations/`：違規車輛截圖、車牌放大截圖
 - `violations.csv`：違規總表，包含違規類型、車牌文字、時間、信心值和車速
 - `detected_*.mp4`：畫好偵測框的影片
+
+### 測試
+
+```bash
+python -m pytest
+```
+
+`tests/` 測核心 API 的狀態碼（200 / 204 / 400 / 401 / 403 / 404 / 409 / 422）。用的是假的資料庫和測試用密碼，不會連到 PostgreSQL，也不會啟動背景執行實驗的執行緒，不用先開 run.bat。
 
 ### 訓練模型
 

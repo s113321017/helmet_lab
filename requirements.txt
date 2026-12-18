@@ -11,3 +11,7 @@ uvicorn==0.53.0
 python-multipart==0.0.32
 psycopg[binary]==3.3.6
 psycopg-pool==3.3.3
+
+# 測試 (python -m pytest)
+pytest==9.2.0
+httpx==0.28.1
