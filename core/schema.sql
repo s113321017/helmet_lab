@@ -8,11 +8,6 @@ CREATE TABLE IF NOT EXISTS batch (
     created_at TEXT,
     res JSONB                       -- 批次彙總結果
 );
-CREATE TABLE IF NOT EXISTS model (
-    mid SERIAL PRIMARY KEY,
-    weights TEXT NOT NULL UNIQUE,   -- 安全帽模型權重路徑
-    note TEXT
-);
 CREATE TABLE IF NOT EXISTS video (
     vid SERIAL PRIMARY KEY,
     path TEXT NOT NULL UNIQUE,      -- test_videos/ 底下的檔名
@@ -36,7 +31,6 @@ CREATE TABLE IF NOT EXISTS calib (
 CREATE TABLE IF NOT EXISTS run (
     run_id SERIAL PRIMARY KEY,
     vid INTEGER NOT NULL REFERENCES video(vid),
-    mid INTEGER REFERENCES model(mid),
     bid INTEGER REFERENCES batch(bid) ON DELETE SET NULL,
     name TEXT,
     params JSONB NOT NULL,
@@ -106,15 +100,15 @@ CREATE INDEX IF NOT EXISTS idx_img_vid ON img(vid);
 -- ===== VIEW: 跨表 JOIN 寫在資料庫, Python 只要 SELECT * FROM xxx_view WHERE ... =====
 -- 欄位用舊版名稱 (id、video、batch...), web/ 的 API 和網頁不用改; 每次啟動先刪再建, 改欄位也不會卡住
 DROP VIEW IF EXISTS run_view, record_view, img_view, pred_view, gt_view;
--- 實驗: run + 影片、模型、批次、標定名稱 (params 裡多一個 calib = 標定名稱, 沒開測速是空字串)
+
+-- 實驗: run + 影片、批次、標定名稱 (params 裡多一個 calib = 標定名稱, 沒開測速是空字串)
 CREATE VIEW run_view AS
-SELECT r.run_id AS id, r.name, b.name AS batch, v.path AS video, v.fps, m.weights AS model,
+SELECT r.run_id AS id, r.name, b.name AS batch, v.path AS video, v.fps,
        r.params || jsonb_build_object('calib', COALESCE(cal.name, '')) AS params, r.calid, r.status, r.progress,
        r.created_at, r.started_at, r.finished_at, r.total_frames, r.processed_frames, r.elapsed_sec,
        r.avg_ms_per_frame, r.avg_track_ms, r.avg_plate_ms, r.avg_ocr_ms, r.output_video, r.log, r.error, r.notes
 FROM run r
 JOIN video v ON v.vid = r.vid
-LEFT JOIN model m ON m.mid = r.mid
 LEFT JOIN batch b ON b.bid = r.bid
 LEFT JOIN calib cal ON cal.calid = r.calid;
 -- 違規紀錄: record + 所屬實驗與追蹤編號 (track)、違規類型名稱 (type)
@@ -151,12 +145,12 @@ CREATE OR REPLACE FUNCTION video_id(p_path TEXT) RETURNS INTEGER LANGUAGE sql AS
     ON CONFLICT (path) DO UPDATE SET path = EXCLUDED.path RETURNING vid;
 $$;
 
--- 建立實驗: video、model、batch 沒有就新增, 再新增 run; p_calib = 標定名稱 (沒開測速傳 NULL)
+-- 建立實驗: video、batch 沒有就新增, 再新增 run; p_calib = 標定名稱 (沒開測速傳 NULL)
 -- p_log_path 裡的 {id} 換成新的實驗編號; 回傳實驗編號
 CREATE OR REPLACE FUNCTION create_run(p_name TEXT, p_video TEXT, p_params JSONB, p_batch TEXT, p_calib TEXT,
                                       p_created_at TEXT, p_log_path TEXT) RETURNS INTEGER LANGUAGE plpgsql AS $$
 DECLARE
-    v_calid INTEGER; v_mid INTEGER; v_bid INTEGER; v_run INTEGER;
+    v_calid INTEGER; v_bid INTEGER; v_run INTEGER;
 BEGIN
     IF p_calib IS NOT NULL THEN
         SELECT calid INTO v_calid FROM calib WHERE name = p_calib;
@@ -164,16 +158,12 @@ BEGIN
             RAISE EXCEPTION '找不到相機標定: %', p_calib;
         END IF;
     END IF;
-    IF NULLIF(p_params->>'helmet_model_path', '') IS NOT NULL THEN
-        INSERT INTO model (weights) VALUES (p_params->>'helmet_model_path')
-        ON CONFLICT (weights) DO UPDATE SET weights = EXCLUDED.weights RETURNING mid INTO v_mid;
-    END IF;
     IF p_batch IS NOT NULL THEN
         INSERT INTO batch (name, created_at) VALUES (p_batch, p_created_at)
         ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING bid INTO v_bid;
     END IF;
-    INSERT INTO run (vid, mid, bid, calid, name, params, status, created_at)
-    VALUES (video_id(p_video), v_mid, v_bid, v_calid, p_name, p_params, 'queued', p_created_at)
+    INSERT INTO run (vid, bid, calid, name, params, status, created_at)
+    VALUES (video_id(p_video), v_bid, v_calid, p_name, p_params, 'queued', p_created_at)
     RETURNING run_id INTO v_run;
     UPDATE run SET log = replace(p_log_path, '{id}', v_run::TEXT) WHERE run_id = v_run;
     RETURN v_run;

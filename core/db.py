@@ -7,10 +7,9 @@ PostgreSQL 資料庫: 每次實驗的參數、結果、違規紀錄、人工標�
 
 資料表:
     batch    批次 (一次送出多個實驗)
-    model    安全帽模型版本 (權重路徑)
     video    影片 (test_videos/ 底下的檔名 + fps)
     type     違規類型 (no_helmet / illegal_motorcycle_entry / speeding)
-    run      每一次實驗 (一支影片 × 一組參數), 屬於 video / model / batch
+    run      每一次實驗 (一支影片 × 一組參數), 屬於 video / batch
     track    run 裡的每台車 (tid = ByteTrack 編號, 每個 run 從 1 開始, 所以 (run_id, tid) 才唯一)
     record   違規紀錄, 掛在 track 底下 + 人工標註 (gt_label: tp 正確 / fp 誤報 / dup 重複計數, gt_plate 正確車牌)
     vt       每支影片每種違規實際有幾台 (人工數的真值),用來算 recall

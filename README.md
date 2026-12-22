@@ -173,10 +173,9 @@ YOLO("yolov8s.pt").train(data="AI city Challenge.v1i.yolov8/data.yaml", epochs=3
 | 資料表 | 內容 |
 |---|---|
 | `batch` | 批次（一次送出多個實驗） |
-| `model` | 安全帽模型版本（權重路徑） |
 | `video` | 影片檔名與 fps |
 | `type` | 違規類型（`no_helmet` / `illegal_motorcycle_entry` / `speeding`） |
-| `run` | 每一次實驗（一支影片搭配一組參數）的參數、狀態、計時，屬於 video / model / batch |
+| `run` | 每一次實驗（一支影片搭配一組參數）的參數（含安全帽模型路徑）、狀態、計時，屬於 video / batch |
 | `track` | run 裡每台車的出現時間、幀數、平均與最高車速（`tid` 每個 run 從 1 開始，`(run_id, tid)` 唯一） |
 | `record` | 偵測到的違規，掛在 track 底下，和人工標註（`gt_label`：tp / fp / dup，`gt_plate`：正確車牌） |
 | `vt` | 每支影片每種違規的實際數量（人工計數的真值），用來計算 recall |
